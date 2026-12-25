@@ -12,7 +12,10 @@ from splats import DEVICE, load_views, render, save_ply, ssim
 
 
 def starting_points(views, count, seed=0):
-    """Random points that fall inside the subject's outline in every view."""
+    """Random points that fall inside the subject's outline in every view.
+
+    Where some views do not show everything, a point must be inside the outline of those that show it, at least half.
+    """
     generator = torch.Generator(device=DEVICE).manual_seed(seed)
     c2w = torch.linalg.inv(views["viewmats"])
     origins, axes = c2w[:, :3, 3], c2w[:, :3, 2]
@@ -23,13 +26,20 @@ def starting_points(views, count, seed=0):
     kept, total = [], 0
     for _ in range(200):
         points = center + (torch.rand(200_000, 3, device=DEVICE, generator=generator) * 2 - 1) * reach
-        for viewmat, alpha in zip(views["viewmats"], views["alpha"]):
+        seen = torch.zeros(len(points), device=DEVICE)
+        for i, (viewmat, alpha) in enumerate(zip(views["viewmats"], views["alpha"])):
             cam = points @ viewmat[:3, :3].T + viewmat[:3, 3]
-            uv = (cam @ views["K"].T)[:, :2] / cam[:, 2:]
+            uv = (cam @ views["Ks"][i].T)[:, :2] / cam[:, 2:]
             xy = uv.floor().long()
             inside = ((xy >= 0) & (xy < views["size"])).all(dim=1) & (cam[:, 2] > 0)
             xy = xy.clamp(0, views["size"] - 1)
-            points = points[inside & (alpha[xy[:, 1], xy[:, 0], 0] > 0.5)]
+            good = inside & (alpha[xy[:, 1], xy[:, 0], 0] > 0.5)
+            if "known" in views:
+                shown = inside & views["known"][i][xy[:, 1], xy[:, 0], 0]
+                seen, good = seen + shown, good | ~shown
+            points, seen = points[good], seen[good]
+        if "known" in views:
+            points = points[seen >= len(views["viewmats"]) / 2]
         kept.append(points)
         total += len(points)
         if total >= count:
@@ -113,8 +123,10 @@ def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0
         # A new background each time, so transparency cannot hide in one colour.
         background = torch.rand(3, device=DEVICE)
         target = views["color"][i] + (1 - views["alpha"][i]) * background
-        image, _ = trainer.draw(views["viewmats"][i], views["K"], views["size"], background,
+        image, _ = trainer.draw(views["viewmats"][i], views["Ks"][i], views["size"], background,
                                 min(step // sh_every, sh_degree))
+        if "known" in views:
+            image = torch.where(views["known"][i], image, target)
         trainer.update(image_loss(image, target), log_every)
     return trainer.splat
 
@@ -123,11 +135,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data", help="folder made by data/rocketbox/render.py")
     parser.add_argument("output", help=".ply to write")
+    parser.add_argument("--set", default="train", help="views to fit, e.g. one for transforms_one.json (default: train)")
     parser.add_argument("--size", type=int, help="reduce the images to this many pixels")
     parser.add_argument("--steps", type=int, default=15_000)
     parser.add_argument("--points", type=int, default=10_000)
     args = parser.parse_args()
-    save_ply(args.output, fit(load_views(args.data, "train", args.size), args.steps, args.points))
+    save_ply(args.output, fit(load_views(args.data, args.set, args.size), args.steps, args.points))
 
 
 if __name__ == "__main__":

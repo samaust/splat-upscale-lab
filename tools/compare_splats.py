@@ -3,6 +3,7 @@
     python tools/compare_splats.py DATA OUT_DIR low=low.ply upscaled=up.ply ceiling=full.ply
 
 Scores cover the area around the subject only, on white: empty background would flatter every splat.
+With "--middle 0.6" they cover only a circle in the middle of each picture, for example the head and not the clothes.
 """
 import argparse
 import json
@@ -19,6 +20,12 @@ def subject_box(alpha, margin=8):
     size = alpha.shape[0]
     return (max(ys.min().item() - margin, 0), min(ys.max().item() + margin + 1, size),
             max(xs.min().item() - margin, 0), min(xs.max().item() + margin + 1, size))
+
+
+def middle_circle(size, fraction):
+    """True inside a circle around the middle of the picture. 1.0 touches the picture's edges."""
+    at = (torch.arange(size, device=DEVICE) + 0.5) / size * 2 - 1
+    return (at[None] ** 2 + at[:, None] ** 2 <= fraction ** 2)[..., None]
 
 
 def lpips_metric():
@@ -42,7 +49,7 @@ def to_image(tensor):
 
 
 @torch.no_grad()
-def compare(data, out_dir, splats, sets=("test", "face"), perceptual=None, picture_size=512):
+def compare(data, out_dir, splats, sets=("test", "face"), perceptual=None, picture_size=512, middle=None):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     white = torch.ones(3, device=DEVICE)
@@ -58,10 +65,21 @@ def compare(data, out_dir, splats, sets=("test", "face"), perceptual=None, pictu
             left = min(max((x0 + x1 - side) // 2, 0), views["size"] - side)
             tiles = [("truth", truth)]
             for label_text, splat in splats.items():
-                image = render(splat, viewmat, views["K"], views["size"], white)[0].clamp(0, 1)
-                a, b = image[y0:y1, x0:x1], truth[y0:y1, x0:x1]
+                image = render(splat, viewmat, views["Ks"][i], views["size"], white)[0].clamp(0, 1)
+                if "known" in views:  # no score for what the camera did not see
+                    image = torch.where(views["known"][i], image, truth)
+                if middle:
+                    counts = middle_circle(views["size"], middle)
+                    by0, by1, bx0, bx1 = subject_box(counts, margin=0)
+                    a, b = (torch.where(counts, p, white)[by0:by1, bx0:bx1] for p in (image, truth))
+                    if "known" in views:
+                        counts = counts & views["known"][i]
+                    error = ((image - truth) ** 2)[counts[..., 0]].mean()
+                else:
+                    a, b = image[y0:y1, x0:x1], truth[y0:y1, x0:x1]
+                    error = ((a - b) ** 2).mean()
                 scores = results.setdefault(label_text, {}).setdefault(name, {})
-                scores.setdefault("psnr", []).append(-10 * torch.log10(((a - b) ** 2).mean()).item())
+                scores.setdefault("psnr", []).append(-10 * torch.log10(error).item())
                 scores.setdefault("ssim", []).append(ssim(a, b).item())
                 if perceptual:
                     scores.setdefault("lpips", []).append(perceptual(a, b))
@@ -90,6 +108,8 @@ def main():
     parser.add_argument("data")
     parser.add_argument("out_dir")
     parser.add_argument("splats", nargs="+", metavar="NAME=PLY")
+    parser.add_argument("--sets", nargs="+", default=["test", "face"], help="views to compare with (default: test face)")
+    parser.add_argument("--middle", type=float, help="score only a circle in the middle, as a part of the picture's size")
     args = parser.parse_args()
     splats = {}
     for item in args.splats:
@@ -97,7 +117,7 @@ def main():
         if not path:
             parser.error(f"expected NAME=PLY, got {item}")
         splats[name] = load_ply(path)
-    means = compare(args.data, args.out_dir, splats, perceptual=lpips_metric())
+    means = compare(args.data, args.out_dir, splats, args.sets, lpips_metric(), middle=args.middle)
     report = table(means, {n: len(s["means"]) for n, s in splats.items()})
     (Path(args.out_dir) / "scores.md").write_text(report + "\n")
     print(report)

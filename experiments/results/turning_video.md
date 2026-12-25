@@ -43,6 +43,6 @@ With cameras found on the first splat and then kept, as in the earlier test, the
 
 ## Limits
 
-- The video has one camera height. From 30 degrees above, the face still shows ghosting, and the top of the head comes from the start splat.
+- The video has one camera height. From 30 degrees above, the face still shows ghosting, and the top of the head comes from the start splat. [More heights](camera_heights.md) would fix that.
 - The turn must be slow, with a still face, in front of a fixed camera, and the first frame must be the one the start splat was made from.
 - One run each. The real fit takes 17 minutes on an A40, and the whole way from the video about 40.
