@@ -71,10 +71,10 @@ def reduce(image, factor):
 
 
 def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual_weight=0.0, crop=256, log_every=1000,
-           photos=None, photo_share=0.5, correct_cameras=False):
+           photos=None, photo_share=0.5, correct_cameras=False, shape_rate=1.0):
     torch.manual_seed(0)
     white = torch.ones(3, device=DEVICE)
-    trainer = Trainer(splat, steps, scene_scale(pairs[0]["viewmats"]))
+    trainer = Trainer(splat, steps, scene_scale(pairs[0]["viewmats"]), shape_rate)
     frames = [(p, i) for p in pairs for i in range(len(p["viewmats"]))]
     cameras = optimizer = None
     if photos and correct_cameras:
@@ -163,6 +163,8 @@ def main():
     parser.add_argument("--photos", help="set of real close-ups, e.g. DATA/closeup")
     parser.add_argument("--photo-count", type=int, help="use only the first N")
     parser.add_argument("--correct-cameras", action="store_true", help="fix small errors in the photos' cameras")
+    parser.add_argument("--shape-rate", type=float, default=1.0,
+                        help="below 1, change mostly colours; for one or two photos, which say little about shape")
     parser.add_argument("--camera-error", type=float, nargs=2, metavar=("DEGREES", "CM"),
                         help="move the photos' cameras on purpose, to test how much that hurts")
     args = parser.parse_args()
@@ -176,7 +178,7 @@ def main():
     perceptual = perceptual_loss() if args.perceptual_weight else None
     before = load_ply(args.input)
     splat = refine(before, pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight,
-                   photos=photos, correct_cameras=args.correct_cameras)
+                   photos=photos, correct_cameras=args.correct_cameras, shape_rate=args.shape_rate)
     if args.only_near:
         splat = keep_changes_near(before, splat, args.only_near[:3], args.only_near[3])
     save_ply(args.output, splat)

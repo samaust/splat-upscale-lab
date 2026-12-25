@@ -209,3 +209,11 @@ def test_camera_errors_are_corrected(photo_scene):
         error().backward()
         optimizer.step()
     assert error().item() < 0.4 * before
+
+
+def test_shape_can_be_frozen(photo_scene):
+    truth, film, photos = photo_scene
+    start = {**truth, "sh0": truth["sh0"] * 0}
+    refined = refine_splat.refine(start, [film], steps=40, photos=photos, shape_rate=0)
+    assert torch.allclose(refined["means"], start["means"]) and torch.allclose(refined["scales"], start["scales"])
+    assert (refined["sh0"] - truth["sh0"]).abs().mean() < 0.95 * truth["sh0"].abs().mean()

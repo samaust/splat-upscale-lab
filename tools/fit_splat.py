@@ -46,12 +46,14 @@ def scene_scale(viewmats):
 class Trainer:
     """Optimizes a splat with the original 3DGS learning rates and rules for adding Gaussians."""
 
-    def __init__(self, splat, steps, scale):
+    def __init__(self, splat, steps, scale, shape_rate=1.0):
+        """shape_rate below 1 slows down everything but the base colour; 0 freezes it."""
         from gsplat import DefaultStrategy
 
         self.splat = torch.nn.ParameterDict({k: v.detach().clone() for k, v in splat.items()})
         rates = {"means": 1.6e-4 * scale, "scales": 5e-3, "quats": 1e-3, "opacities": 5e-2,
                  "sh0": 2.5e-3, "shN": 2.5e-3 / 20}
+        rates = {k: rate if k == "sh0" else rate * shape_rate for k, rate in rates.items()}
         self.optimizers = {
             k: torch.optim.Adam([{"params": self.splat[k], "lr": lr, "name": k}], eps=1e-15) for k, lr in rates.items()
         }
