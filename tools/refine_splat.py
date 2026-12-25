@@ -44,7 +44,7 @@ def load_photos(folder, count=None):
     folder = Path(folder)
     views = load_views(folder.parent, folder.name)
     count = count or len(views["color"])
-    return {**views, **{k: views[k][:count] for k in ("color", "alpha", "viewmats")}}
+    return {**views, **{k: views[k][:count] for k in ("color", "alpha", "viewmats", "Ks")}}
 
 
 class CameraCorrection(torch.nn.Module):
@@ -92,7 +92,7 @@ def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual
         if photos and torch.rand(()).item() < photo_share:
             i = torch.randint(len(photos["viewmats"]), ()).item()
             viewmat = cameras(i) if cameras else photos["viewmats"][i]
-            image, _ = trainer.draw(viewmat, photos["K"], photos["size"], white)
+            image, _ = trainer.draw(viewmat, photos["Ks"][i], photos["size"], white)
             loss = sharpness_loss(image, photos["color"][i] + 1 - photos["alpha"][i])
         else:
             views, i = frames[torch.randint(len(frames), ()).item()]

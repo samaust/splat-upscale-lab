@@ -78,7 +78,11 @@ def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, trut
     info = json.loads((photos.parent / f"transforms_{photos.name}.json").read_text())
     drawn = json.loads((views / "transforms_frames.json").read_text())
     size = info["w"]
-    if drawn["w"] != size or abs(drawn["camera_angle_x"] - info["camera_angle_x"]) > 1e-6:
+
+    def zoom(frame):
+        return frame.get("camera_angle_x", info["camera_angle_x"])
+
+    if drawn["w"] != size or abs(drawn["camera_angle_x"] - zoom(info["frames"][photo])) > 1e-6:
         raise ValueError("The views and the photo must have the same size and field of view")
     (out_dir / "photos").mkdir(parents=True, exist_ok=True)
     frames = []
@@ -86,7 +90,7 @@ def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, trut
         real = info["frames"][i]
         path = f"photos/{len(frames):03d}.png"
         Image.open(photos.parent / real["file_path"]).save(out_dir / path)
-        frames.append({**real, "file_path": path})
+        frames.append({**real, "file_path": path, "camera_angle_x": zoom(real)})
     reference = read(photos.parent / info["frames"][photo]["file_path"])
     rows, strips = [], []
     for i, frame in enumerate(drawn["frames"]):
@@ -109,7 +113,8 @@ def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, trut
             best[0]["chosen"] = True
             path = f"photos/{len(frames):03d}.png"
             Image.fromarray((best[1] * 255).round().astype(np.uint8)).save(out_dir / path)
-            frames.append({"file_path": path, "transform_matrix": frame["transform_matrix"]})
+            frames.append({"file_path": path, "transform_matrix": frame["transform_matrix"],
+                           "camera_angle_x": drawn["camera_angle_x"]})
         rows += [row for row, _ in tries]
         strips.append([drawing, *(p for _, p in tries), true if truth else reference])
         if truth:

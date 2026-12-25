@@ -23,7 +23,7 @@ tools/setup.sh
 methods/side_views/setup.sh
 
 source work/tools-venv/bin/activate
-python tools/sharpen_face.py input.ply output.ply --photos DATA/closeup --use 0 --distance 1.7
+python tools/sharpen_face.py input.ply output.ply --photos front.jpg
 ```
 
 This does all four steps. [The main README](../../README.md#sharpen-a-face) explains the options. To run the steps one by one, use `tools/side_views.py`, `methods/side_views/sharpen.py`, `tools/pick_views.py` and `tools/refine_splat.py`. `experiments/rocketbox_single_photo.sh` does that on a Rocketbox character and scores the result.
@@ -40,4 +40,4 @@ Works on an A40 with 48 GB (2026-12-25). [Results on Rocketbox](../../experiment
 - **Start from the blurry splat, not from one refitted to the front photo.** Its streaks led the model to a different, younger man.
 - The sides are still a guess. A scar or a haircut that the front photo does not show cannot come back.
 - The two side views are made separately, so they may not agree with each other or with the photo.
-- The photo needs a known camera, as in every close-up test here.
+- The photo's camera is worked out by `tools/locate_photos.py`. The test on Rocketbox used the true one.

@@ -39,9 +39,10 @@ def main():
     args = parser.parse_args()
     photos = Path(args.photos)
     info = json.loads((photos.parent / f"transforms_{photos.name}.json").read_text())
-    camera = np.array(info["frames"][args.photo]["transform_matrix"])
+    photo = info["frames"][args.photo]
+    camera = np.array(photo["transform_matrix"])
     film(load_ply(args.splat), args.out_dir, [turned(camera, *t, args.distance) for t in args.turn],
-         info["camera_angle_x"], info["w"])
+         photo.get("camera_angle_x", info["camera_angle_x"]), info["w"])
 
 
 if __name__ == "__main__":

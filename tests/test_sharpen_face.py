@@ -129,3 +129,14 @@ def test_stops_when_every_ai_view_changed_the_pose(scene, monkeypatch):
     with pytest.raises(SystemExit, match="No usable AI view"):
         run("--use", "0", "--distance", str(DISTANCE))
     assert not (folder / "out.ply").exists()
+
+
+def test_a_folder_can_state_the_head_and_a_zoom_per_photo(scene):
+    folder, run, error, _ = scene
+    cameras = folder / "data/transforms_closeup.json"
+    info = json.loads(cameras.read_text())
+    before = error(splats.load_ply(folder / "in.ply"))
+    # The set's own zoom is wrong here; only the ones of the photos are right.
+    frames = [{**f, "camera_angle_x": info["camera_angle_x"]} for f in info["frames"]]
+    cameras.write_text(json.dumps({**info, "camera_angle_x": 1.0, "head": [0, 0, 0], "face_height": 1, "frames": frames}))
+    assert error(run("--use", "0", "--shape-rate", "1")) < 0.8 * before

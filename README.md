@@ -21,32 +21,35 @@ Each method has its own folder and its own environment, because their Python and
 
 ## Sharpen a face
 
-`tools/sharpen_face.py` works from real photos, or from one photo with AI-sharpened side views:
+`tools/sharpen_face.py` works from ordinary photos of the person. It works out where each was taken from, and AI can make the side views that are missing:
 
 ```bash
 source work/tools-venv/bin/activate
 
 # Three real photos, front and both sides: the best result
-python tools/sharpen_face.py input.ply output.ply --photos DATA/closeup --use 0 1 2
+python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg right.jpg
 
 # One real photo: AI makes the side views (run methods/side_views/setup.sh first)
-python tools/sharpen_face.py input.ply output.ply --photos DATA/closeup --use 0 --distance 1.7
+python tools/sharpen_face.py input.ply output.ply --photos front.jpg
 
 # Two real photos: AI makes only the missing side
-python tools/sharpen_face.py input.ply output.ply --photos DATA/closeup --use 0 1 --side-views ai --turn 45 0
+python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg --side-views ai --turn 45 0
 ```
 
 | Option | Use |
 | --- | --- |
-| `--use 0 1 2` | Which photos to use. The first should show the face from the front |
+| `--photos` | The photos, front one first. Or one folder of pictures with known cameras, with `--use 0 1 2` to choose some |
+| `--fov DEGREES` | Width of view of the photos, if it is not in their EXIF data. Otherwise it is estimated |
+| `--ignore-exif` | For photos that were cropped after they were taken |
 | `--side-views real`, `ai` or `auto` | Only the photos, or AI views as well. `auto` uses AI when there is one photo |
-| `--center X Y Z` or `--distance LENGTH` | Where the head is. Needed with one photo |
 | `--turn DEGREES TILT` | An AI view to add, measured from the first photo. Repeat for more |
 | `--tries 4` | More tries per AI view, about 2.5 minutes each |
 | `--reuse-views` | Refit again without making the AI views again |
 | `--original low.ply` | The splat from before upscaling, which the body must still match |
 
-`--help` lists the rest. The photos need known cameras: 1 degree and 1 cm off is enough to undo the gain. AI views are a guess, so look at `output_work/chosen/tries.jpg` before using the result.
+`--help` lists the rest.
+
+Photos should show the face with the same expression as the splat, turned at most about 50 degrees from the front, without glasses or hair that the splat does not have. Two pictures are worth a look before using the result: `output_work/placed/check.jpg`, where each photo must line up with the splat, and `output_work/chosen/tries.jpg`, because AI views are a guess.
 
 ## Run the experiment
 
@@ -71,6 +74,7 @@ This takes about 15 minutes after the installs, on an RTX A5000.
 | `tools/adjust_splat.py` | Fill gaps or remove faint Gaussians, without AI |
 | `tools/orbit_frames.py` | Film a splat from circling cameras |
 | `tools/sharpen_face.py` | Sharpen a face from real photos, or from one photo and AI side views |
+| `tools/locate_photos.py` | Work out where photos of a person were taken from, relative to a splat |
 | `tools/refine_splat.py` | Refit a splat to enlarged frames of itself, or to real close-ups |
 | `tools/side_views.py` | Draw a splat from beside a photo's camera |
 | `tools/pick_views.py` | Clean up AI-sharpened views and keep the most faithful ones |

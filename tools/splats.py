@@ -72,7 +72,12 @@ def load_views(folder, name, size=None, device=DEVICE):
     if full % size:
         raise ValueError(f"{full} px images cannot be reduced evenly to {size} px")
     factor = full // size
-    colors, alphas, viewmats = [], [], []
+    colors, alphas, viewmats, Ks = [], [], [], []
+
+    def intrinsics(fov):
+        focal = size / 2 / math.tan(fov / 2)
+        return torch.tensor([[focal, 0, size / 2], [0, focal, size / 2], [0, 0, 1]], dtype=torch.float32, device=device)
+
     for frame in info["frames"]:
         rgba = np.asarray(Image.open(folder / frame["file_path"]).convert("RGBA"), dtype=np.float32) / 255
         rgba = torch.tensor(np.concatenate([rgba[..., :3] * rgba[..., 3:], rgba[..., 3:]], axis=-1))
@@ -82,13 +87,13 @@ def load_views(folder, name, size=None, device=DEVICE):
         alphas.append(rgba[..., 3:])
         c2w = np.array(frame["transform_matrix"]) @ np.diag([1.0, -1.0, -1.0, 1.0])  # OpenGL to OpenCV
         viewmats.append(np.linalg.inv(c2w))
-    focal = size / 2 / math.tan(info["camera_angle_x"] / 2)
-    K = torch.tensor([[focal, 0, size / 2], [0, focal, size / 2], [0, 0, 1]], dtype=torch.float32)
+        Ks.append(intrinsics(frame.get("camera_angle_x", info["camera_angle_x"])))  # photos may differ in zoom
     return {
         "color": torch.stack(colors).to(device),
         "alpha": torch.stack(alphas).to(device),
         "viewmats": torch.tensor(np.stack(viewmats), dtype=torch.float32, device=device),
-        "K": K.to(device),
+        "K": intrinsics(info["camera_angle_x"]),
+        "Ks": torch.stack(Ks),
         "size": size,
         "fov": info["camera_angle_x"],
     }
