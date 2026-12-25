@@ -28,6 +28,8 @@ Two numbers are two runs. The last row compares each frame with the most similar
 - **AnchorSplat first, even though it lowers the score by itself.** Refitting the orbit splat directly gives streaks and double features. With eight photos the difference is small (0.920).
 - **Beyond the photos nothing improves.** In profile, all versions are as blurry as before.
 
+- **The back of the head can be damaged.** These scores only cover the face. Seen later: dark specks in the hair behind and a torn collar, because no photo shows them. [Fitting the whole video](turning_video.md) avoids that.
+
 ## Where the photos were taken from
 
 The zoom was unknown. Estimated for each photo alone, it put the same camera 2.4 to 17.6 m away, and one photo was refused. `--same-zoom` looks for one zoom that suits all photos, and gave 2.79 to 2.87 m.

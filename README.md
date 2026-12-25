@@ -6,14 +6,15 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | --- | --- | --- |
 | [AnchorSplat](methods/anchorsplat) | the splat alone | Works, published scores reproduced |
 | [Video upscaling](methods/video_upscale), the SuperGaussian recipe with SeedVR2 | the splat alone | Works: sharper face, weaker likeness |
-| [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Works best: sharp and faithful from 3 photos |
+| [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Works best with photos: sharp and faithful from 3, but can damage the back of the head |
 | [AI-sharpened side views](methods/side_views): replaces missing close-ups | the splat and 1 photo | Works: clean from every side, slightly younger face |
+| [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
 
 Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
 
-And on a real person, from a video: [results](experiments/results/real_person.md).
+On a real person: [sharpened with a few frames of a video](experiments/results/real_person.md), and [fitted to the whole video](experiments/results/turning_video.md), which is the best result so far.
 
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 
@@ -21,7 +22,7 @@ Each method has its own folder and its own environment, because their Python and
 
 [Rocketbox](data/rocketbox): a computer-generated person rendered from known cameras, so results can be measured against the truth.
 
-A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest. `experiments/real_person_video.sh` fits the splat to the whole video instead (not tried on a GPU yet).
+A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest. `experiments/real_person_video.sh video.mp4 some_name` then fits the splat to the whole turn. That is much better from the side and behind.
 
 ## Sharpen a face
 
@@ -30,7 +31,7 @@ A video of a real person who turns around works too: `experiments/real_person.sh
 ```bash
 source work/tools-venv/bin/activate
 
-# Three real photos, front and both sides: the best result
+# Three real photos, front and both sides: the best result with photos
 python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg right.jpg
 
 # Frames of a video: more than three help
