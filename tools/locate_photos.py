@@ -247,6 +247,7 @@ def solve(points, spots, camera, weights=None, focal_prior=None, scale=2.0):
 
 def first_guess(marks, spots, focal, size, focal_prior):
     K = Camera(np.eye(3), np.zeros(3), focal, size).K
+    marks, spots = np.ascontiguousarray(marks), np.ascontiguousarray(spots)  # OpenCV refuses slices
     ok, turn, shift = cv2.solvePnP(marks, spots, K, None, flags=cv2.SOLVEPNP_SQPNP)
     if not ok:
         raise ValueError("no camera fits the landmarks")

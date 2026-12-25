@@ -130,3 +130,10 @@ def test_lighting_is_adapted_but_detail_is_kept():
     result = lp.match_colours(photo, ones, drawing, ones)
     assert np.allclose(result.mean((0, 1)), 0.5, atol=0.02)
     assert (result[1::4].mean() - result[::4].mean()) > 0.08
+
+
+def test_the_first_guess_takes_a_slice_of_landmarks():
+    truth, points = tilted_camera(), face_points()
+    spots = np.c_[truth.project(points), np.zeros(len(points))][:, :2]  # as FaceFinder.find returns them
+    camera = lp.first_guess(points, spots, truth.focal, truth.size, None)
+    assert np.linalg.norm(camera.position - truth.position) < 1e-3
