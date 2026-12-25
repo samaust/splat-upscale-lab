@@ -143,3 +143,12 @@ def test_one_zoom_is_chosen_for_all_photos():
     # Each photo has its own favourite, but only 1000 suits them all.
     errors = {900: [0.0, 0.5, 0.5], 1000: [0.1, 0.1, 0.1], 1300: [0.6, 0.0, 0.1]}
     assert lp.shared_focal(errors.get, sorted(errors)) == 1000
+
+
+def test_the_first_guess_works_through_a_strong_zoom():
+    truth = lp.look(CENTER + [0.3, 0, -0.1], 0.6, 0.1, 30.0, 0.8, 4096)
+    truth = lp.Camera(truth.R, truth.t, 60000, truth.size)
+    points = face_points()
+    camera = lp.first_guess(points, truth.project(points), truth.focal, truth.size, None)
+    assert np.linalg.norm(camera.position - truth.position) < 0.05
+    assert np.abs(camera.project(points) - truth.project(points)).max() < 1
