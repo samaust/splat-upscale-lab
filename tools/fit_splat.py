@@ -33,58 +33,88 @@ def starting_points(views, count, seed=0):
         kept.append(points)
         total += len(points)
         if total >= count:
-            return torch.cat(kept)[:count], (origins - origins.mean(0)).norm(dim=1).max() * 1.1
+            return torch.cat(kept)[:count]
     raise RuntimeError(f"Only {total} starting points found inside the outline")
 
 
-def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0):
-    from gsplat import DefaultStrategy
+def scene_scale(viewmats):
+    """How far the cameras spread, which the 3DGS training rules use as their unit of size."""
+    origins = torch.linalg.inv(viewmats)[:, :3, 3]
+    return ((origins - origins.mean(0)).norm(dim=1).max() * 1.1).item()
 
-    torch.manual_seed(seed)
-    means, scene_scale = starting_points(views, points, seed)
-    scene_scale = scene_scale.item()
-    nearest = torch.cat([torch.cdist(chunk, means).topk(4, largest=False).values[:, 1:] for chunk in means.split(2000)])
-    splat = torch.nn.ParameterDict(
-        {
-            "means": means,
-            "scales": nearest.mean(1, keepdim=True).clamp_min(1e-6).log().repeat(1, 3),
-            "quats": torch.nn.functional.normalize(torch.randn(points, 4, device=DEVICE), dim=1),
-            "opacities": torch.full((points,), 0.1, device=DEVICE).logit(),
-            "sh0": torch.zeros(points, 1, 3, device=DEVICE),
-            "shN": torch.zeros(points, (sh_degree + 1) ** 2 - 1, 3, device=DEVICE),
+
+class Trainer:
+    """Optimizes a splat with the original 3DGS learning rates and rules for adding Gaussians."""
+
+    def __init__(self, splat, steps, scale):
+        from gsplat import DefaultStrategy
+
+        self.splat = torch.nn.ParameterDict({k: v.detach().clone() for k, v in splat.items()})
+        rates = {"means": 1.6e-4 * scale, "scales": 5e-3, "quats": 1e-3, "opacities": 5e-2,
+                 "sh0": 2.5e-3, "shN": 2.5e-3 / 20}
+        self.optimizers = {
+            k: torch.optim.Adam([{"params": self.splat[k], "lr": lr, "name": k}], eps=1e-15) for k, lr in rates.items()
         }
-    )
-    # Learning rates of the original 3DGS paper.
-    rates = {"means": 1.6e-4 * scene_scale, "scales": 5e-3, "quats": 1e-3, "opacities": 5e-2,
-             "sh0": 2.5e-3, "shN": 2.5e-3 / 20}
-    optimizers = {k: torch.optim.Adam([{"params": splat[k], "lr": lr, "name": k}], eps=1e-15) for k, lr in rates.items()}
-    decay = torch.optim.lr_scheduler.ExponentialLR(optimizers["means"], gamma=0.01 ** (1 / steps))
-    strategy = DefaultStrategy(refine_stop_iter=steps // 2)
-    strategy.check_sanity(splat, optimizers)
-    state = strategy.initialize_state(scene_scale=scene_scale)
+        self.decay = torch.optim.lr_scheduler.ExponentialLR(self.optimizers["means"], gamma=0.01 ** (1 / steps))
+        self.strategy = DefaultStrategy(refine_stop_iter=steps // 2)
+        self.strategy.check_sanity(self.splat, self.optimizers)
+        self.state = self.strategy.initialize_state(scene_scale=scale)
+        self.steps, self.done, self.start = steps, 0, time.time()
 
-    order, start = [], time.time()
-    for step in range(steps):
+    def draw(self, viewmat, K, size, background, sh_degree=None):
+        image, alpha, self.info = render(self.splat, viewmat, K, size, background, sh_degree)
+        return image, alpha
+
+    def update(self, loss, log_every=1000):
+        """One step, for a loss computed from the last picture drawn."""
+        arguments = (self.splat, self.optimizers, self.state, self.done, self.info)
+        self.strategy.step_pre_backward(*arguments)
+        loss.backward()
+        self.strategy.step_post_backward(*arguments, packed=False)
+        for optimizer in self.optimizers.values():
+            optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+        self.decay.step()
+        self.done += 1
+        if self.done % log_every == 0 or self.done == self.steps:
+            print(f"step {self.done}: loss {loss.item():.4f}, {len(self.splat['means']):,} Gaussians, "
+                  f"{time.time() - self.start:.0f} s", flush=True)
+
+
+def image_loss(image, target):
+    return 0.8 * (image - target).abs().mean() + 0.2 * (1 - ssim(image, target))
+
+
+def shuffled(count, steps):
+    """Indices that go through every view once, in random order, before repeating."""
+    order = []
+    for _ in range(steps):
         if not order:
-            order = torch.randperm(len(views["color"])).tolist()
-        i = order.pop()
+            order = torch.randperm(count).tolist()
+        yield order.pop()
+
+
+def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0):
+    torch.manual_seed(seed)
+    means = starting_points(views, points, seed)
+    nearest = torch.cat([torch.cdist(chunk, means).topk(4, largest=False).values[:, 1:] for chunk in means.split(2000)])
+    splat = {
+        "means": means,
+        "scales": nearest.mean(1, keepdim=True).clamp_min(1e-6).log().repeat(1, 3),
+        "quats": torch.nn.functional.normalize(torch.randn(points, 4, device=DEVICE), dim=1),
+        "opacities": torch.full((points,), 0.1, device=DEVICE).logit(),
+        "sh0": torch.zeros(points, 1, 3, device=DEVICE),
+        "shN": torch.zeros(points, (sh_degree + 1) ** 2 - 1, 3, device=DEVICE),
+    }
+    trainer = Trainer(splat, steps, scene_scale(views["viewmats"]))
+    for step, i in enumerate(shuffled(len(views["color"]), steps)):
         # A new background each time, so transparency cannot hide in one colour.
         background = torch.rand(3, device=DEVICE)
         target = views["color"][i] + (1 - views["alpha"][i]) * background
-        image, _, info = render(splat, views["viewmats"][i], views["K"], views["size"], background,
+        image, _ = trainer.draw(views["viewmats"][i], views["K"], views["size"], background,
                                 min(step // sh_every, sh_degree))
-        strategy.step_pre_backward(splat, optimizers, state, step, info)
-        l1 = (image - target).abs().mean()
-        (0.8 * l1 + 0.2 * (1 - ssim(image, target))).backward()
-        strategy.step_post_backward(splat, optimizers, state, step, info, packed=False)
-        for optimizer in optimizers.values():
-            optimizer.step()
-            optimizer.zero_grad(set_to_none=True)
-        decay.step()
-        if (step + 1) % log_every == 0 or step + 1 == steps:
-            print(f"step {step + 1}: L1 {l1.item():.4f}, {len(splat['means']):,} Gaussians, "
-                  f"{time.time() - start:.0f} s", flush=True)
-    return splat
+        trainer.update(image_loss(image, target), log_every)
+    return trainer.splat
 
 
 def main():

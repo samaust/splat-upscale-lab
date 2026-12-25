@@ -16,7 +16,10 @@ from PIL import Image  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import adjust_splat  # noqa: E402
 import compare_splats  # noqa: E402
+import enlarge_frames  # noqa: E402
 import fit_splat  # noqa: E402
+import orbit_frames  # noqa: E402
+import refine_splat  # noqa: E402
 import splats  # noqa: E402
 
 
@@ -72,7 +75,7 @@ def test_views_are_reduced_evenly(data):
 
 
 def test_starting_points_lie_on_the_subject(data):
-    points, _ = fit_splat.starting_points(splats.load_views(data, "train"), 500)
+    points = fit_splat.starting_points(splats.load_views(data, "train"), 500)
     assert len(points) == 500
     assert points.norm(dim=1).max() < 0.65  # ball radius is 0.5; the outline is slightly larger
 
@@ -108,3 +111,46 @@ def test_fit_then_compare(data, tmp_path):
     assert means["fitted"]["test"]["psnr"] > means["first"]["test"]["psnr"] + 3
     assert len(list((tmp_path / "out").glob("*.jpg"))) == 5
     assert "| fitted | 9 |" in compare_splats.table(means, {"first": 9, "fitted": 9})
+
+
+def small_splat():
+    """Eight opaque dots on the corners of a cube, each its own colour."""
+    corners = torch.tensor([[x, y, z] for x in (-0.3, 0.3) for y in (-0.3, 0.3) for z in (-0.3, 0.3)])
+    return {"means": corners, "scales": torch.full((8, 3), math.log(0.08)), "quats": torch.tensor([[1.0, 0, 0, 0]] * 8),
+            "opacities": torch.full((8,), 4.0), "sh0": (corners[:, None, :] * 5).clamp(-1.5, 1.5), "shN": torch.zeros(8, 15, 3)}
+
+
+def test_orbit_can_be_read_back_from_the_same_cameras(tmp_path):
+    splat = small_splat()
+    center, radius = orbit_frames.framing(splat)
+    assert np.allclose(center, 0, atol=1e-3) and radius == pytest.approx(0.3 * math.sqrt(3), rel=0.02)
+    cameras = orbit_frames.orbit(center, 2.5, frames=5, turns=1, low=-20, high=30)
+    assert cameras[0][1, 3] < -2  # the first camera is in front, on the -Y side
+    orbit_frames.film(splat, tmp_path, cameras, math.radians(30), 32)
+    views = splats.load_views(tmp_path, "frames")
+    white = torch.ones(3)
+    for i in range(5):
+        image, _, _ = splats.render(splat, views["viewmats"][i], views["K"], 32, white)
+        assert torch.allclose(image, views["color"][i] + 1 - views["alpha"][i], atol=0.02)
+    assert (tmp_path / "video.mkv").stat().st_size > 0
+
+
+def test_refine_moves_towards_the_enlarged_frames(tmp_path):
+    truth = small_splat()
+    cameras = orbit_frames.orbit(np.zeros(3), 2.5, frames=8, turns=1, low=-20, high=30)
+    orbit_frames.film(truth, tmp_path / "small", cameras, math.radians(30), 16)
+    orbit_frames.film(truth, tmp_path / "large", cameras, math.radians(30), 32)
+    enlarge_frames.enlarge(tmp_path / "large", tmp_path / "enlarged", 32)
+    pair = refine_splat.load_pair(tmp_path / "small", tmp_path / "enlarged")
+    assert pair["high"].shape == (8, 32, 32, 3)
+
+    def error(splat):
+        with torch.no_grad():
+            return sum((splats.render(splat, v, pair["high_K"], 32, torch.ones(3))[0] - h.float() / 255).abs().mean().item()
+                       for v, h in zip(pair["viewmats"], pair["high"]))
+
+    start = {**truth, "scales": truth["scales"] - 0.7, "opacities": truth["opacities"] - 3}
+    refined = refine_splat.refine(start, [pair], steps=150)
+    assert error(refined) < 0.5 * error(start)
+    with pytest.raises(ValueError):
+        refine_splat.load_pair(tmp_path / "small", tmp_path)
