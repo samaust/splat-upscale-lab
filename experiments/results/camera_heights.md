@@ -43,7 +43,7 @@ LPIPS, lower is better:
 - **The price is small.** With the same number of cameras, the level view loses 0.6 to 0.8 dB, and gets slightly softer.
 - **More cameras help too**: from 34 to 117 at all heights adds 2 to 3 dB from every side.
 
-For filming a person, this suggests a slow spiral from below the chin to above the head instead of one turn at one height. If two turns are easier: one at the height of the face and one from about 30° above. Neither has been tried with a single moving camera.
+For filming a person, this suggests a slow spiral from below the chin to above the head instead of one turn at one height. If two turns are easier: one at the height of the face and one from about 30° above. The spiral works with a single camera on a [made-up video](rising_camera.md).
 
 ## The whole picture
 
@@ -52,7 +52,7 @@ With shoulders and clothes (`scores.md`), the order is much the same, but all nu
 ## Limits
 
 - One person, one moment, one run each.
-- All pictures are from the same moment. When a person turns in front of one camera, small movements and errors in the poses come on top, and `tools/fit_video.py` has not been tried with more than one height.
+- All pictures are from the same moment. When a person turns in front of one camera, small movements and errors in the poses come on top.
 - 117 cameras in good, even light, all in focus. A phone gives less.
 - The single kept-out numbers vary a lot: from above, between 23 and 31 dB with `one`.
 
