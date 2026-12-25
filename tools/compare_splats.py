@@ -1,0 +1,107 @@
+"""Score splats against the true renders they were never fitted to, and make side-by-side pictures.
+
+    python tools/compare_splats.py DATA OUT_DIR low=low.ply upscaled=up.ply ceiling=full.ply
+
+Scores cover the area around the subject only, on white: empty background would flatter every splat.
+"""
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image, ImageDraw, ImageFont
+from splats import DEVICE, load_ply, load_views, render, ssim
+
+
+def subject_box(alpha, margin=8):
+    ys, xs = torch.where(alpha[..., 0] > 0)
+    size = alpha.shape[0]
+    return (max(ys.min().item() - margin, 0), min(ys.max().item() + margin + 1, size),
+            max(xs.min().item() - margin, 0), min(xs.max().item() + margin + 1, size))
+
+
+def lpips_metric():
+    import lpips
+
+    model = lpips.LPIPS(net="alex", verbose=False).to(DEVICE).eval()
+    return lambda a, b: model(*(t.permute(2, 0, 1)[None] * 2 - 1 for t in (a, b))).item()
+
+
+def label(image, text):
+    strip = Image.new("RGB", (image.width, 40), "white")
+    ImageDraw.Draw(strip).text((8, 6), text, fill="black", font=ImageFont.load_default(24))
+    out = Image.new("RGB", (image.width, image.height + 40))
+    out.paste(strip, (0, 0))
+    out.paste(image, (0, 40))
+    return out
+
+
+def to_image(tensor):
+    return Image.fromarray((tensor.clamp(0, 1) * 255).round().byte().cpu().numpy())
+
+
+@torch.no_grad()
+def compare(data, out_dir, splats, sets=("test", "face"), perceptual=None, picture_size=512):
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    white = torch.ones(3, device=DEVICE)
+    results = {}
+    for name in sets:
+        views = load_views(data, name)
+        for i, viewmat in enumerate(views["viewmats"]):
+            truth = views["color"][i] + (1 - views["alpha"][i]) * white
+            y0, y1, x0, x1 = subject_box(views["alpha"][i])
+            # The same square around the subject for every column of the picture.
+            side = min(max(y1 - y0, x1 - x0), views["size"])
+            top = min(max((y0 + y1 - side) // 2, 0), views["size"] - side)
+            left = min(max((x0 + x1 - side) // 2, 0), views["size"] - side)
+            tiles = [("truth", truth)]
+            for label_text, splat in splats.items():
+                image = render(splat, viewmat, views["K"], views["size"], white)[0].clamp(0, 1)
+                a, b = image[y0:y1, x0:x1], truth[y0:y1, x0:x1]
+                scores = results.setdefault(label_text, {}).setdefault(name, {})
+                scores.setdefault("psnr", []).append(-10 * torch.log10(((a - b) ** 2).mean()).item())
+                scores.setdefault("ssim", []).append(ssim(a, b).item())
+                if perceptual:
+                    scores.setdefault("lpips", []).append(perceptual(a, b))
+                tiles.append((label_text, image))
+            row = [label(to_image(t[top:top + side, left:left + side]).resize((picture_size,) * 2, Image.LANCZOS), n)
+                   for n, t in tiles]
+            Image.fromarray(np.concatenate([np.asarray(r) for r in row], axis=1)).save(
+                out_dir / f"{name}_{i:03d}.jpg", quality=92)
+    (out_dir / "scores.json").write_text(json.dumps(results, indent=1))
+    return {s: {n: {m: sum(v) / len(v) for m, v in ms.items()} for n, ms in ns.items()} for s, ns in results.items()}
+
+
+def table(means, counts):
+    sets = list(next(iter(means.values())))
+    metrics = list(next(iter(means.values()))[sets[0]])
+    head = ["Splat", "Gaussians"] + [f"{n} {m.upper()}" for n in sets for m in metrics]
+    lines = ["| " + " | ".join(head) + " |", "| --- |" + " ---: |" * (len(head) - 1)]
+    for name, scores in means.items():
+        cells = [f"{scores[n][m]:.{2 if m == 'psnr' else 3}f}" for n in sets for m in metrics]
+        lines.append(f"| {name} | {counts[name]:,} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("data")
+    parser.add_argument("out_dir")
+    parser.add_argument("splats", nargs="+", metavar="NAME=PLY")
+    args = parser.parse_args()
+    splats = {}
+    for item in args.splats:
+        name, _, path = item.partition("=")
+        if not path:
+            parser.error(f"expected NAME=PLY, got {item}")
+        splats[name] = load_ply(path)
+    means = compare(args.data, args.out_dir, splats, perceptual=lpips_metric())
+    report = table(means, {n: len(s["means"]) for n, s in splats.items()})
+    (Path(args.out_dir) / "scores.md").write_text(report + "\n")
+    print(report)
+
+
+if __name__ == "__main__":
+    main()

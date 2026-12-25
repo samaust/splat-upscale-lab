@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Fit a low-resolution splat of a Rocketbox character, upscale it, and score everything on true renders.
+# Usage: experiments/rocketbox.sh [CHARACTER]      e.g. Male_Adult_13
+# Run tools/setup.sh and methods/anchorsplat/setup.sh first. Steps already done are skipped.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+name="${1:-Male_Adult_13}"
+data="$root/work/rocketbox-renders/$name"
+out="$root/outputs/rocketbox/$name"
+python="$root/work/tools-venv/bin/python"
+mkdir -p "$out"
+
+if [ ! -f "$data/transforms_face.json" ]; then
+  source_dir="$root/work/rocketbox"
+  [ -d "$source_dir/.git" ] || git clone --depth 1 --filter=blob:none --no-checkout \
+    https://github.com/microsoft/Microsoft-Rocketbox "$source_dir"
+  git -C "$source_dir" checkout HEAD -- "Assets/Avatars/Adults/$name"
+  blender="$root/work/blender-venv"
+  if [ ! -d "$blender" ]; then
+    uv venv --python 3.11 "$blender"
+    VIRTUAL_ENV="$blender" uv pip install bpy==5.0.1 numpy
+  fi
+  "$blender/bin/python" "$root/data/rocketbox/render.py" "$source_dir/Assets/Avatars/Adults/$name" "$data"
+fi
+
+[ -f "$out/low.ply" ] || "$python" "$root/tools/fit_splat.py" "$data" "$out/low.ply" --size 256
+[ -f "$out/ceiling.ply" ] || "$python" "$root/tools/fit_splat.py" "$data" "$out/ceiling.ply"
+for variant in 1x 20x; do
+  [ -f "$out/anchorsplat_$variant.ply" ] ||
+    "$root/methods/anchorsplat/upscale.sh" "$out/low.ply" "$out/anchorsplat_$variant.ply" "$variant"
+done
+"$python" "$root/tools/compare_splats.py" "$data" "$out/comparison" \
+  low="$out/low.ply" \
+  anchorsplat_1x="$out/anchorsplat_1x.ply" \
+  anchorsplat_20x="$out/anchorsplat_20x.ply" \
+  ceiling="$out/ceiling.ply"
