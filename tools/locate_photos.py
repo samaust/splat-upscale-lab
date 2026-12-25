@@ -103,22 +103,44 @@ class Camera:
         return matrix
 
 
-@torch.no_grad()
-def draw(splat, camera, positions=False):
-    """The splat on white, its coverage and, if asked, the average point in space behind each pixel."""
+def settings(camera):
     viewmat = np.eye(4)
     viewmat[:3, :3], viewmat[:3, 3] = camera.R, camera.t
-    viewmat = torch.tensor(viewmat, dtype=torch.float32, device=DEVICE)
-    K = torch.tensor(camera.K, dtype=torch.float32, device=DEVICE)
-    picture, alpha, _ = render(splat, viewmat, K, camera.size[0], torch.ones(3, device=DEVICE))
-    result = [picture.clamp(0, 1).cpu().numpy(), alpha.clamp(0, 1).cpu().numpy()[..., 0]]
-    if positions:  # draw the positions as if they were colours
-        low, high = splat["means"].amin(0), splat["means"].amax(0)
-        colours = {**splat, "sh0": (((splat["means"] - low) / (high - low)) - 0.5)[:, None] / SH0,
-                   "shN": torch.zeros_like(splat["shN"])}
-        points, cover, _ = render(colours, viewmat, K, camera.size[0], torch.zeros(3, device=DEVICE))
-        result.append((points / cover.clamp_min(1e-6) * (high - low) + low).cpu().numpy())
-    return result
+    return (torch.tensor(viewmat, dtype=torch.float32, device=DEVICE), torch.tensor(camera.K, dtype=torch.float32, device=DEVICE),
+            camera.size[0])
+
+
+@torch.no_grad()
+def draw(splat, camera):
+    """The splat on white, and its coverage."""
+    picture, alpha, _ = render(splat, *settings(camera), torch.ones(3, device=DEVICE))
+    return picture.clamp(0, 1).cpu().numpy(), alpha.clamp(0, 1).cpu().numpy()[..., 0]
+
+
+@torch.no_grad()
+def surface(splat, camera):
+    """The point on the splat's skin behind each pixel.
+
+    The usual depth map is an average over see-through layers. For AnchorSplat that lies 7 mm below the skin.
+    So the layers are made nearly opaque first, and the front of each Gaussian counts instead of its middle.
+    """
+    alpha = torch.sigmoid(splat["opacities"])
+    visible = alpha > 0.02
+    s = {k: v[visible] for k, v in splat.items()}
+    position = torch.tensor(camera.position, dtype=torch.float32, device=DEVICE)
+    rays = torch.nn.functional.normalize(s["means"] - position, dim=1)
+    w, x, y, z = torch.nn.functional.normalize(s["quats"], dim=1).unbind(1)
+    axes = torch.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                        2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                        2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3)
+    reach = ((rays[:, None] @ axes)[:, 0] * s["scales"].exp()).norm(dim=1, keepdim=True)
+    fronts = s["means"] - reach * rays
+    low, high = fronts.amin(0), fronts.amax(0)
+    # The points are drawn as if they were colours.
+    s.update(opacities=torch.logit((1 - (1 - alpha[visible]) ** 20).clamp(max=0.9999)),
+             sh0=((fronts - low) / (high - low) - 0.5)[:, None] / SH0, shN=torch.zeros_like(s["shN"]))
+    points, cover, _ = render(s, *settings(camera), torch.zeros(3, device=DEVICE))
+    return (points / cover.clamp_min(1e-6) * (high - low) + low).cpu().numpy()
 
 
 def to_bytes(picture):
@@ -139,57 +161,16 @@ def sample(image, points):
     return cv2.remap(image, x[None], y[None], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[0]
 
 
-def beside(camera, center, angle):
-    """Four cameras a little to the left, right, above and below, aimed at the same point."""
-    result = []
-    for axis in (camera.R[0], camera.R[1]):
-        for side in (-angle, angle):
-            turn = Rotation.from_rotvec(axis * side).as_matrix()
-            R = camera.R @ turn.T
-            result.append(Camera(R, -R @ (center + turn @ (camera.position - center)), camera.focal, camera.size))
-    return result
-
-
-def surface(splat, camera, center, radius, blur=3.0):
-    """The splat, its coverage and the point on its visible surface behind each pixel.
-
-    A splat can be a stack of see-through layers. The average of their positions then lies below the skin,
-    by 8 mm for AnchorSplat. How far below is measured here: only at the right depth do pictures of the
-    splat from slightly different places agree.
-    """
-    picture, alpha, points = draw(splat, camera, positions=True)
-    size, rays = camera.size[0], points - camera.position.astype(np.float32)
-    rays /= np.linalg.norm(rays, axis=2, keepdims=True)
-    flat = contrast(picture, blur).astype(np.float32)
-    others = [(c, contrast(draw(splat, c)[0], blur).astype(np.float32)) for c in beside(camera, center, 0.12)]
-    use = ((alpha > 0.95) & (np.linalg.norm(points - center, axis=2) < radius)).astype(np.float32)
-    use = cv2.erode(use, np.ones((9, 9)))
-    lifts = np.linspace(-0.03, 0.12, 31) * radius
-    costs = []
-    for lift in lifts:
-        cost = 0
-        for other, theirs in others:
-            spots = other.project((points - lift * rays).reshape(-1, 3)).reshape(size, size, 2).astype(np.float32) - 0.5
-            cost = cost + (cv2.remap(theirs, spots[..., 0], spots[..., 1], cv2.INTER_LINEAR) - flat) ** 2
-        costs.append(cost * use)
-    # Each area has its own depth, but follows the whole head where it has little detail of its own.
-    wide = size / 16
-    cover = cv2.GaussianBlur(use, (0, 0), wide) + 1e-6
-    local = np.stack([cv2.GaussianBlur(c.astype(np.float32), (0, 0), wide) / cover for c in costs])
-    whole = np.array([c.sum() / max(use.sum(), 1) for c in costs])
-    best = (local + whole[:, None, None]).argmin(0)
-    return picture, alpha, points - lifts[best].astype(np.float32)[..., None] * rays
-
-
 def landmarks_in_space(splat, faces, center, turns, radius):
     """Median position of each landmark over a few views of the splat from the front, or None without a face."""
     spots = []
     for turn in turns:
         for tilt in (-0.15, 0.15):
-            picture, alpha, points = surface(splat, look(center, turn, tilt, 8 * radius, 0.3), center, radius)
+            camera = look(center, turn, tilt, 8 * radius, 0.3)
+            picture, alpha = draw(splat, camera)
             found = faces.find(to_bytes(picture))
             if found is not None and (sample(alpha, found) > 0.9).mean() > 0.8:
-                spots.append(sample(points, found))
+                spots.append(sample(surface(splat, camera), found))
     return np.median(spots, axis=0) if len(spots) > 2 else None
 
 
@@ -288,7 +269,8 @@ def match(splat, faces, photo, camera, center, radius, blur=3.0):
     """Points on the splat and where the photo shows them, from landmarks and from optical flow."""
     distance = np.linalg.norm(camera.position - center)
     aimed = camera.aimed_at(center, 2 * math.asin(min(1.15 * radius / distance, 0.9)), VIEW)
-    picture, alpha, surface_points = surface(splat, aimed, center, radius)
+    picture, alpha = draw(splat, aimed)
+    skin = surface(splat, aimed)
     seen, known = warp(photo, camera, aimed)
     inside = cv2.GaussianBlur(((alpha > 0.5) & (known > 0.99)).astype(np.float32), (0, 0), 4)[..., None]
     seen = seen * inside + picture * (1 - inside)  # the photo's background must not attract anything
@@ -299,7 +281,7 @@ def match(splat, faces, photo, camera, center, radius, blur=3.0):
     solid = cv2.erode(((alpha > 0.95) & (known > 0.99)).astype(np.uint8), np.ones((9, 9))).astype(np.float32)
 
     def on_splat(spots):
-        points = sample(surface_points, spots).astype(np.float64)
+        points = sample(skin, spots).astype(np.float64)
         return points, (sample(solid, spots) > 0.5) & (np.linalg.norm(points - center, axis=1) < radius)
 
     found, targets, weights = [], [], []

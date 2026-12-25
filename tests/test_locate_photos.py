@@ -82,22 +82,17 @@ def test_cameras_agree_with_the_renderer(tmp_path):
     assert np.allclose(views["Ks"][0], camera.K, atol=1e-3)
 
 
-def test_the_surface_of_a_see_through_splat_is_found():
-    """A patterned plate of five faint layers whose average lies 1 cm below the pattern it shows."""
-    camera = lp.look(np.zeros(3), 0, 0, 1.5, 0.2, 128)
-    step = np.linspace(-0.12, 0.12, 25)
-    x, z = map(np.ravel, np.meshgrid(step, step))
-    pattern = np.random.default_rng(0).uniform(-1.5, 1.5, (len(x), 1, 3))
-    plate = {"means": np.c_[x, 0 * x, z], "scales": np.full((len(x), 3), math.log(0.005)),
-             "quats": np.tile([1.0, 0, 0, 0], (len(x), 1)), "opacities": np.full(len(x), 1.0), "sh0": pattern,
-             "shN": np.zeros((len(x), 15, 3))}
-    behind = {**plate, "means": plate["means"] + [0, 0.03, 0], "scales": np.full((len(x), 3), math.log(0.02)),
-              "sh0": np.zeros_like(pattern), "opacities": np.full(len(x), 4.0)}
-    splat = {k: torch.tensor(np.concatenate([plate[k], behind[k]]), dtype=torch.float32) for k in plate}
-    average = lp.draw(splat, camera, positions=True)[2][40:88, 40:88, 1]
-    found = lp.surface(splat, camera, np.zeros(3), 0.2)[2][40:88, 40:88, 1]
-    assert average.mean() > 0.005  # too deep; the pattern is at 0
-    assert abs(found.mean()) < 0.4 * average.mean()
+def test_the_skin_of_a_see_through_splat_is_found():
+    camera = lp.look(np.zeros(3), 0, 0, 1.5, 0.2, 64)
+    x, z = map(np.ravel, np.meshgrid(*[np.linspace(-0.12, 0.12, 25)] * 2))
+    layers = [np.c_[x, 0 * x + depth, z] for depth in np.linspace(0.004, 0.024, 6)]  # skin at 0, facing the camera
+    count = len(x) * len(layers)
+    splat = {"means": np.concatenate(layers), "scales": np.full((count, 3), math.log(0.004)),
+             "quats": np.tile([1.0, 0, 0, 0], (count, 1)), "opacities": np.full(count, -1.5),
+             "sh0": np.zeros((count, 1, 3)), "shN": np.zeros((count, 15, 3))}
+    splat = {k: torch.tensor(v, dtype=torch.float32) for k, v in splat.items()}
+    depth = lp.surface(splat, camera)[20:44, 20:44, 1]
+    assert np.abs(depth).max() < 0.004  # the average of the layers would be at 0.01 or more
 
 
 def test_the_zoom_comes_from_the_width_of_view_or_exif(tmp_path):
