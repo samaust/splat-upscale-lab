@@ -24,3 +24,6 @@ for name in one two spread all; do
   splats+=("$name=$out/$name.ply")
 done
 python tools/compare_splats.py "$data" "$out/comparison" "${splats[@]}" --sets low level high top | tee "$out/scores.md"
+# The same for the head alone: a circle of 10 cm around its middle, without the shoulders and clothes.
+python tools/compare_splats.py "$data" "$out/comparison-head" "${splats[@]}" --sets low level high top --middle 0.6 \
+  | tee "$out/scores-head.md"

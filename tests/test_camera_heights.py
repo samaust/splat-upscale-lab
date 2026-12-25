@@ -120,3 +120,30 @@ def test_unknown_parts_do_not_count(tmp_path):
     loose = fit_splat.starting_points(views, 300)
     side = lambda p: (p[:, 2] < 0).float().mean().item()  # noqa: E731
     assert side(strict) == 0 and side(loose) > 0.2
+
+
+def test_scores_for_the_middle_only(tmp_path):
+    """Something wrong at the edge must not count with --middle, and something wrong in the middle must."""
+    import compare_splats
+
+    right = {k: v[:1] for k, v in random_splat(2, 0).items()}
+    right["means"], right["scales"] = torch.tensor([[0.0, 0, 0]]), torch.full((1, 3), -2.5)
+    right["opacities"] = torch.full_like(right["opacities"], 4.0)
+    beside = {k: torch.cat([v, v]) for k, v in right.items()}
+    beside["means"] = torch.tensor([[0.0, 0, 0], [0.45, 0, 0.45]])
+    camera = np.eye(4)
+    camera[:3, :3], camera[1, 3] = [[1, 0, 0], [0, 0, -1], [0, 1, 0]], -2.0
+    splat_view = torch.linalg.inv(torch.tensor(camera @ np.diag([1, -1, -1, 1]), dtype=torch.float32))
+    size, fov = 48, 0.6
+    K = torch.tensor([[size / 2 / math.tan(fov / 2), 0, size / 2], [0, size / 2 / math.tan(fov / 2), size / 2], [0, 0, 1]])
+    colour, alpha = splats.render(right, splat_view, K, size, torch.zeros(3))[:2]
+    alpha = alpha.clamp(0, 1)
+    rgba = torch.cat([(colour / alpha.clamp_min(1e-3)).clamp(0, 1), alpha], -1)
+    (tmp_path / "views").mkdir()
+    Image.fromarray((rgba * 255).round().byte().numpy(), "RGBA").save(tmp_path / "views/0.png")
+    (tmp_path / "transforms_x.json").write_text(json.dumps({"camera_angle_x": fov, "w": size, "h": size, "frames": [
+        {"file_path": "views/0.png", "transform_matrix": camera.tolist()}]}))
+    empty = {**right, "opacities": right["opacities"] - 20}
+    scores = compare_splats.compare(tmp_path, tmp_path / "out", {"right": right, "beside": beside, "empty": empty}, ("x",), middle=0.5)
+    psnr = {name: s["x"]["psnr"] for name, s in scores.items()}
+    assert abs(psnr["right"] - psnr["beside"]) < 0.1 and psnr["empty"] < psnr["right"] - 10
