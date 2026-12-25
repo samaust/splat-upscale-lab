@@ -33,6 +33,22 @@ def on_white(path, size):
     return Image.alpha_composite(white, picture).convert("RGB").resize((size, size), Image.LANCZOS)
 
 
+def read_prompts(pipeline, name, prompts, pictures):
+    """Turn the prompts and pictures into the numbers the Qwen painter needs, then free the memory.
+
+    The part that reads and the part that paints do not fit together in 48 GB.
+    """
+    import torch
+
+    reader = pipeline.from_pretrained(name, transformer=None, vae=None, torch_dtype=torch.bfloat16, device_map="cuda")
+    small = [[p.resize((384, 384), Image.LANCZOS) for p in pair] for pair in pictures]
+    with torch.no_grad():
+        read = [[reader.encode_prompt(prompt, image=pair)[0] for prompt in prompts] for pair in small]
+    del reader
+    torch.cuda.empty_cache()
+    return read
+
+
 def paint_over(pipe, view, start, steps, generator):
     """Settings that make a pipeline begin from the view under some noise, instead of from noise alone."""
     import numpy as np
@@ -72,20 +88,27 @@ def main():
     import torch
 
     name, pipeline, settings = MODELS[args.model]
-    if args.steps:
-        settings = {**settings, "num_inference_steps": args.steps}
-    pipe = getattr(diffusers, pipeline).from_pretrained(name, torch_dtype=torch.bfloat16)
-    pipe.enable_model_cpu_offload()  # one part at a time, so that the large model fits in 48 GB
+    settings = {**settings, **({"num_inference_steps": args.steps} if args.steps else {})}
+    pipeline = getattr(diffusers, pipeline)
+    paths = sorted((Path(args.views) / "frames").glob("*.png"))
+    photo = on_white(args.photo, args.size)
+    pictures = [[on_white(path, args.size), photo] for path in paths]
+    if args.model == "qwen":
+        read = read_prompts(pipeline, name, (args.prompt, settings.pop("negative_prompt")), pictures)
+        prompts = [{"prompt_embeds": wanted, "negative_prompt_embeds": unwanted} for wanted, unwanted in read]
+        pipe = pipeline.from_pretrained(name, text_encoder=None, torch_dtype=torch.bfloat16, device_map="cuda")
+        pipe.vae.enable_tiling()
+    else:
+        prompts = [{"prompt": args.prompt}] * len(paths)
+        pipe = pipeline.from_pretrained(name, torch_dtype=torch.bfloat16, device_map="cuda")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    photo = on_white(args.photo, args.size)
-    for path in sorted((Path(args.views) / "frames").glob("*.png")):
-        view = on_white(path, args.size)
+    for path, pair, prompt in zip(paths, pictures, prompts):
         for seed in range(args.seeds):
             generator = torch.Generator("cpu").manual_seed(seed)
-            extra = paint_over(pipe, view, args.start, settings["num_inference_steps"], generator) if args.start < 1 else {}
-            picture = pipe(image=[view, photo], prompt=args.prompt, height=args.size, width=args.size,
-                           generator=generator, **settings, **extra).images[0]
+            extra = paint_over(pipe, pair[0], args.start, settings["num_inference_steps"], generator) if args.start < 1 else {}
+            picture = pipe(image=pair, height=args.size, width=args.size, generator=generator, **prompt, **settings,
+                           **extra).images[0]
             picture.save(out_dir / f"{path.stem}_{seed}.png")
             print(f"{path.stem} try {seed}", flush=True)
     print(f"Most GPU memory used: {torch.cuda.max_memory_allocated() / 2**30:.0f} GB")
