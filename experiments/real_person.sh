@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Make a splat of a real person from one frame of a video, and sharpen its face with other frames.
+#   experiments/real_person.sh VIDEO NAME
+# The person must turn slowly in front of a fixed camera, at least 45 degrees to both sides.
+# Needs methods/orbit_splat/setup.sh, methods/anchorsplat/setup.sh and, for one photo, methods/side_views/setup.sh.
+#
+# Photos 0 to 2 (front and both sides) are used. Photos 3 to 7, from other moments, only for scoring.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$root/methods/orbit_splat/config.sh"
+[ $# -ge 2 ] || { sed -n '2,9p' "$0"; exit 1; }
+video="$(realpath "$1")"; out="$root/outputs/real/$2"; shots="$root/work/real/$2/shots"
+tools="$root/work/tools-venv/bin"; fit="$WORK_DIR/fit-venv/bin"
+cd "$root"
+mkdir -p "$out" "$shots"
+
+run() { env PATH="$tools:$PATH" python "$@"; }
+[ -f "$shots/frames.json" ] || run tools/pick_frames.py "$video" "$shots" --turns ${TURNS:-0 -40 40 -20 20 0 -32 32}
+used=("$shots/photo_0.png" "$shots/photo_1.png" "$shots/photo_2.png")
+kept=("$shots"/photo_[3-7].png)
+
+if [ ! -f "$out/fit/gaussians.ply" ]; then
+  frame="$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[0]['frame'])" "$shots/frames.json")"
+  (cd "$SRC_DIR" && PATH="$fit:$PATH" python orbit/first_frame.py --input "$video" --start_frame "$frame" --lora pablodawson --output "$out/orbit")
+  if [ ! -f "$out/orbit/frames/072.png" ]; then
+    (cd "$COMFYUI" && exec "$WORK_DIR/comfy-venv/bin/python" main.py --port "$PORT" --disable-api-nodes --disable-all-custom-nodes) \
+      > "$out/comfyui.log" 2>&1 &
+    server=$!
+    trap 'kill $server 2>/dev/null || true' EXIT
+    for _ in $(seq 120); do curl -s "localhost:$PORT/system_stats" > /dev/null && break; sleep 2; done
+    python3 methods/orbit_splat/make_orbit.py "$out/orbit/orbit.png" "$out/orbit/pablodawson.txt" "$out/orbit/frames" \
+      --comfyui "$COMFYUI" --server "http://127.0.0.1:$PORT" --seed "${SEED:-0}"
+    kill $server; wait $server 2>/dev/null || true
+  fi
+  (cd "$SRC_DIR" && PATH="$fit:$PATH" python orbit/fit_splat.py --orbit "$out/orbit/frames" --photo "$out/orbit/photo.png" --output "$out/fit")
+fi
+[ -f "$out/splat.ply" ] || run tools/turn_splat.py "$out/fit/gaussians.ply" "$out/splat.ply" --up y --face-height 0.19
+[ -f "$out/anchorsplat.ply" ] || methods/anchorsplat/upscale.sh "$out/splat.ply" "$out/anchorsplat.ply" 20x
+
+# The same cameras for every splat: they are found on the first one.
+[ -f "$out/kept/transforms_photos.json" ] || run tools/locate_photos.py "$out/splat.ply" "$out/kept" "${kept[@]}"
+[ -f "$out/used/transforms_photos.json" ] || run tools/locate_photos.py "$out/splat.ply" "$out/used" "${used[@]}"
+
+splats=(splat="$out/splat.ply" anchorsplat="$out/anchorsplat.ply")
+sharpen() {  # NAME START [options]
+  local target="$out/$1.ply" start="$out/$2.ply"; shift 2
+  [ -f "$target" ] || run tools/sharpen_face.py "$start" "$target" --original "$out/splat.ply" "$@"
+  splats+=("$(basename "$target" .ply)=$target")
+}
+sharpen three splat --photos "${used[@]}"
+sharpen three_upscaled anchorsplat --photos "${used[@]}"
+if [ -x "$root/work/side_views/venv/bin/python" ]; then
+  sharpen one_upscaled anchorsplat --photos "${used[0]}"
+fi
+run tools/score_photos.py "$out/kept" "$out/comparison.jpg" --same "$out/used" "${splats[@]}" | tee "$out/scores.md"

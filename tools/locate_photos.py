@@ -43,8 +43,11 @@ class FaceFinder:
         self.mesh = solutions.face_mesh.FaceMesh(static_image_mode=True, refine_landmarks=False,
                                                  min_detection_confidence=0.2)
 
-    def find(self, picture):
-        """Landmarks in pixels of an RGB byte picture, or None. Looks at a crop, so that small faces work too."""
+    def find(self, picture, depth=False):
+        """Landmarks in pixels of an RGB byte picture, or None. Looks at a crop, so that small faces work too.
+
+        With `depth`, a third column holds their rough depth, in the same unit.
+        """
         height, width = picture.shape[:2]
         found = self.detector.process(picture).detections
         boxes = [(0, 0, width, height)]
@@ -59,8 +62,8 @@ class FaceFinder:
                                   flags=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             faces = self.mesh.process(crop).multi_face_landmarks
             if faces:
-                points = np.array([(p.x, p.y) for p in faces[0].landmark[:IRIS]]) * 512
-                return points / scale + [x, y]
+                points = np.array([(p.x, p.y, p.z) for p in faces[0].landmark[:IRIS]]) * 512 / scale + [x, y, 0]
+                return points if depth else points[:, :2]
         return None
 
 
