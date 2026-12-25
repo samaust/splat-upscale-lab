@@ -28,7 +28,6 @@ from scipy.spatial.transform import Rotation
 from splats import DEVICE, load_ply, render
 
 VIEW = 640  # size of the pictures that are compared
-SH0 = 0.28209479177387814
 IRIS = 468  # landmarks from here on follow the gaze, not the head
 
 
@@ -104,22 +103,14 @@ class Camera:
 
 
 @torch.no_grad()
-def draw(splat, camera, positions=False):
-    """The splat on white with its coverage and, if asked, the point in space behind each pixel."""
+def draw(splat, camera):
+    """The splat on white, and its coverage."""
     viewmat = np.eye(4)
     viewmat[:3, :3], viewmat[:3, 3] = camera.R, camera.t
     viewmat = torch.tensor(viewmat, dtype=torch.float32, device=DEVICE)
     K = torch.tensor(camera.K, dtype=torch.float32, device=DEVICE)
     picture, alpha, _ = render(splat, viewmat, K, camera.size[0], torch.ones(3, device=DEVICE))
-    result = [picture.clamp(0, 1).cpu().numpy(), alpha.clamp(0, 1).cpu().numpy()[..., 0]]
-    if positions:  # draw the positions as if they were colours
-        low, high = splat["means"].amin(0), splat["means"].amax(0)
-        colours = {**splat, "sh0": (((splat["means"] - low) / (high - low)) - 0.5)[:, None] / SH0,
-                   "shN": torch.zeros_like(splat["shN"])}
-        points, cover, _ = render(colours, viewmat, K, camera.size[0], torch.zeros(3, device=DEVICE))
-        points = points / cover.clamp_min(1e-6) * (high - low) + low
-        result.append(points.cpu().numpy().astype(np.float64))
-    return result
+    return picture.clamp(0, 1).cpu().numpy(), alpha.clamp(0, 1).cpu().numpy()[..., 0]
 
 
 def to_bytes(picture):
@@ -140,19 +131,32 @@ def sample(image, points):
     return cv2.remap(image, x[None], y[None], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[0]
 
 
+def triangulate(cameras, spots):
+    """The points in space seen at `spots` (one array per camera), and how far off each one is, in pixels."""
+    normal, right = np.zeros((len(spots[0]), 3, 3)), np.zeros((len(spots[0]), 3))
+    for camera, spot in zip(cameras, spots):
+        rays = np.c_[(spot - np.array(camera.size) / 2) / camera.focal, np.ones(len(spot))] @ camera.R
+        rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+        across = np.eye(3) - rays[:, :, None] * rays[:, None, :]
+        normal += across
+        right += across @ camera.position
+    points = np.linalg.solve(normal, right[..., None])[..., 0]
+    off = [np.linalg.norm(camera.project(points) - spot, axis=1) for camera, spot in zip(cameras, spots)]
+    return points, np.mean(off, axis=0)
+
+
 def landmarks_in_space(splat, faces, center, turns, radius):
-    """Median position of each landmark over a few views from the front, and how many views agree on it."""
-    spots = []
+    """Where each landmark is, from a few views of the splat from the front. None if they do not show a face."""
+    cameras, spots = [], []
     for turn in turns:
         for tilt in (-0.15, 0.15):
-            picture, alpha, points = draw(splat, look(center, turn, tilt, 8 * radius, 0.3), positions=True)
+            camera = look(center, turn, tilt, 8 * radius, 0.3)
+            picture, alpha = draw(splat, camera)
             found = faces.find(to_bytes(picture))
-            if found is None or (sample(alpha, found) > 0.9).mean() < 0.8:
-                continue
-            spots.append(sample(points.astype(np.float32), found))
-    if not spots:
-        return None
-    return np.median(spots, axis=0), len(spots)
+            if found is not None and (sample(alpha, found) > 0.9).mean() > 0.8:
+                cameras.append(camera)
+                spots.append(found)
+    return triangulate(cameras, spots)[0] if len(spots) > 2 else None
 
 
 def find_head(splat, faces, center=None, radius=None):
@@ -185,10 +189,9 @@ def find_head(splat, faces, center=None, radius=None):
         raise SystemExit("No face found on the splat: say where it is with --center X Y Z")
     _, middle, half, turn = best
     for _ in range(3):
-        found = landmarks_in_space(splat, faces, middle, turn + np.radians([-24, -12, 0, 12, 24]), half)
-        if found is None:
+        marks = landmarks_in_space(splat, faces, middle, turn + np.radians([-24, -12, 0, 12, 24]), half)
+        if marks is None:
             raise SystemExit("The face on the splat is too unclear to find its landmarks")
-        marks = found[0]
         across, up = marks[454] - marks[234], marks[10] - marks[152]  # cheek to cheek, chin to forehead
         front = np.cross(across, up)
         turn = math.atan2(front[0], -front[1])
@@ -247,43 +250,62 @@ def warp(photo, camera, target):
     return cv2.warpPerspective(photo, H, target.size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE), known
 
 
+def beside(camera, center, angle):
+    """Four cameras a little to the left, right, above and below, aimed at the same point."""
+    result = []
+    for axis in (camera.R[0], camera.R[1]):
+        for side in (-angle, angle):
+            turn = Rotation.from_rotvec(axis * side).as_matrix()
+            R = camera.R @ turn.T
+            result.append(Camera(R, -R @ (center + turn @ (camera.position - center)), camera.focal, camera.size))
+    return result
+
+
 def match(splat, faces, photo, camera, center, radius, blur=3.0):
-    """Points on the splat and where the photo shows them, from landmarks and from optical flow."""
+    """Points on the splat and where the photo shows them, from landmarks and from optical flow.
+
+    How deep the points are comes from comparing pictures of the splat from slightly different places. Its
+    depth map would be wrong: a splat can be a stack of see-through layers, with their middle below the skin.
+    """
     distance = np.linalg.norm(camera.position - center)
     aimed = camera.aimed_at(center, 2 * math.asin(min(1.15 * radius / distance, 0.9)), VIEW)
-    picture, alpha, points = draw(splat, aimed, positions=True)
+    around = beside(aimed, center, 0.1)
+    picture, alpha = draw(splat, aimed)
     seen, known = warp(photo, camera, aimed)
     inside = cv2.GaussianBlur(((alpha > 0.5) & (known > 0.99)).astype(np.float32), (0, 0), 4)[..., None]
     seen = seen * inside + picture * (1 - inside)  # the photo's background must not attract anything
-    found, targets, weights = [], [], []
 
-    # The same detector on both pictures, equally blurred, makes the same mistakes on both.
-    soft = [cv2.GaussianBlur(p, (0, 0), blur) for p in (picture, seen)]
-    marks = [faces.find(to_bytes(p)) for p in soft]
-    if all(m is not None for m in marks):
-        solid = sample(alpha, marks[0]) > 0.95
-        found.append(sample(points.astype(np.float32), marks[0])[solid])
-        targets.append(marks[1][solid])
-        weights.append(np.full(solid.sum(), 0.5))
-
-    flat = [to_bytes(contrast(p, blur)) for p in (picture, seen)]
+    flat, flat_photo, *flat_around = [to_bytes(contrast(p, blur)) for p in
+                                      (picture, seen, *(draw(splat, c)[0] for c in around))]
     flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
-    there, back = flow.calc(flat[0], flat[1], None), flow.calc(flat[1], flat[0], None)
+    there, back = flow.calc(flat, flat_photo, None), flow.calc(flat_photo, flat, None)
+    sideways = [flow.calc(flat, other, None) for other in flat_around]
+    solid = cv2.erode(((alpha > 0.95) & (known > 0.99)).astype(np.uint8), np.ones((9, 9))).astype(np.float32)
+
+    def in_space(spots):
+        points, off = triangulate([aimed, *around], [spots, *(spots + sample(f, spots) for f in sideways)])
+        return points, (off < 0.7) & (sample(solid, spots) > 0.5) & (np.linalg.norm(points - center, axis=1) < radius)
+
+    found, targets, weights = [], [], []
+    # The same detector on both pictures, equally blurred, makes the same mistakes on both.
+    marks = [faces.find(to_bytes(cv2.GaussianBlur(p, (0, 0), blur))) for p in (picture, seen)]
+    if all(m is not None for m in marks):
+        points, good = in_space(marks[0])
+        found.append(points[good])
+        targets.append(marks[1][good])
+        weights.append(np.full(good.sum(), 0.5))
     grid = np.stack(np.meshgrid(*[np.arange(4, VIEW, 8)] * 2), -1).reshape(-1, 2) + 0.5
     moved = sample(there, grid)
-    detail = np.minimum(*[cv2.cornerMinEigenVal(f, 21) for f in flat])
-    near = np.linalg.norm(points - center, axis=2) < radius
-    solid = cv2.erode(((alpha > 0.95) & near & (known > 0.99)).astype(np.uint8), np.ones((9, 9)))
-    at = grid.astype(int)
-    good = (solid[at[:, 1], at[:, 0]] > 0) & (np.linalg.norm(moved + sample(back, grid + moved), axis=1) < 1.5)
+    points, good = in_space(grid)
+    good &= np.linalg.norm(moved + sample(back, grid + moved), axis=1) < 1.5
     if good.sum() >= 20:
-        strength = detail[at[:, 1], at[:, 0]]
-        good &= strength > np.quantile(strength[good], 0.5)
-        found.append(points[at[good][:, 1], at[good][:, 0]])
+        detail = sample(np.minimum(*[cv2.cornerMinEigenVal(f, 21) for f in (flat, flat_photo)]), grid)
+        good &= detail > np.quantile(detail[good], 0.5)
+        found.append(points[good])
         targets.append((grid + moved)[good])
         weights.append(np.ones(good.sum()))
-    if not found:
-        raise ValueError("nothing in the photo matches the splat")
+    if sum(map(len, found)) < 20:
+        raise ValueError("too little of the photo matches the splat")
     found, targets, weights = map(np.concatenate, (found, targets, weights))
     off = np.linalg.norm(aimed.project(found) - targets, axis=1)
     back_to_photo = np.linalg.inv(camera.map_to(aimed))

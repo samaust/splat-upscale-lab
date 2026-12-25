@@ -69,17 +69,28 @@ def test_a_photo_can_be_turned_towards_the_head():
 def test_cameras_agree_with_the_renderer(tmp_path):
     splat = small_splat()
     camera = lp.look(np.zeros(3), 0.4, 0.1, 2.5, 0.5, 64)
-    picture, alpha, points = lp.draw(splat, camera, positions=True)
-    corner = splat["means"][5].numpy()  # a dot in front; the picture of the positions must show where it is
+    picture, alpha = lp.draw(splat, camera)
+    corner = splat["means"][5].numpy()  # a dot in front
     x, y = camera.project(corner[None])[0].astype(int)
     assert alpha[y, x] > 0.9
-    assert np.linalg.norm(points[y, x] - corner) < 0.03
+    assert np.abs(picture[y, x] - (splat["sh0"][5, 0].numpy() * 0.28209 + 0.5)).max() < 0.05
     Image.fromarray(lp.to_bytes(np.dstack([picture, alpha]))).save(tmp_path / "a.png")
     (tmp_path / "transforms_x.json").write_text(__import__("json").dumps(
         {"camera_angle_x": 0.5, "w": 64, "h": 64, "frames": [{"file_path": "a.png", "transform_matrix": camera.c2w().tolist()}]}))
     views = splats.load_views(tmp_path, "x")
     assert np.allclose(views["viewmats"][0][:3, :3], camera.R, atol=1e-5)
     assert np.allclose(views["Ks"][0], camera.K, atol=1e-3)
+
+
+def test_points_are_found_from_several_views():
+    camera, points = lp.look(CENTER, 0.3, 0.1, 1.5, 0.3), face_points(20)
+    cameras = [camera, *lp.beside(camera, CENTER, 0.1)]
+    assert all(np.allclose(c.project(CENTER[None]), lp.VIEW / 2) for c in cameras)
+    spots = [c.project(points) for c in cameras]
+    found, off = lp.triangulate(cameras, spots)
+    assert np.allclose(found, points) and off.max() < 1e-6
+    spots[2][3] += 20
+    assert lp.triangulate(cameras, spots)[1].argmax() == 3
 
 
 def test_the_zoom_comes_from_the_width_of_view_or_exif(tmp_path):
