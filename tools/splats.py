@@ -72,7 +72,7 @@ def load_views(folder, name, size=None, device=DEVICE):
     if full % size:
         raise ValueError(f"{full} px images cannot be reduced evenly to {size} px")
     factor = full // size
-    colors, alphas, viewmats, Ks = [], [], [], []
+    colors, alphas, viewmats, Ks, knowns = [], [], [], [], []
 
     def intrinsics(fov):
         focal = size / 2 / math.tan(fov / 2)
@@ -83,6 +83,9 @@ def load_views(folder, name, size=None, device=DEVICE):
         rgba = torch.tensor(np.concatenate([rgba[..., :3] * rgba[..., 3:], rgba[..., 3:]], axis=-1))
         if factor > 1:  # average each block, in premultiplied form so edges stay clean
             rgba = rgba.reshape(size, factor, size, factor, 4).mean(dim=(1, 3))
+        if "known_path" in frame:  # which part the camera saw at all
+            seen = np.asarray(Image.open(folder / frame["known_path"]).convert("L"), dtype=np.float32) > 127
+            knowns.append(torch.tensor(seen.reshape(size, factor, size, factor).all(axis=(1, 3))[..., None]))
         colors.append(rgba[..., :3])
         alphas.append(rgba[..., 3:])
         c2w = np.array(frame["transform_matrix"]) @ np.diag([1.0, -1.0, -1.0, 1.0])  # OpenGL to OpenCV
@@ -96,6 +99,7 @@ def load_views(folder, name, size=None, device=DEVICE):
         "Ks": torch.stack(Ks),
         "size": size,
         "fov": info["camera_angle_x"],
+        **({"known": torch.stack(knowns).to(device)} if knowns else {}),
     }
 
 

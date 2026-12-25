@@ -58,7 +58,9 @@ def compare(data, out_dir, splats, sets=("test", "face"), perceptual=None, pictu
             left = min(max((x0 + x1 - side) // 2, 0), views["size"] - side)
             tiles = [("truth", truth)]
             for label_text, splat in splats.items():
-                image = render(splat, viewmat, views["K"], views["size"], white)[0].clamp(0, 1)
+                image = render(splat, viewmat, views["Ks"][i], views["size"], white)[0].clamp(0, 1)
+                if "known" in views:  # no score for what the camera did not see
+                    image = torch.where(views["known"][i], image, truth)
                 a, b = image[y0:y1, x0:x1], truth[y0:y1, x0:x1]
                 scores = results.setdefault(label_text, {}).setdefault(name, {})
                 scores.setdefault("psnr", []).append(-10 * torch.log10(((a - b) ** 2).mean()).item())
@@ -90,6 +92,7 @@ def main():
     parser.add_argument("data")
     parser.add_argument("out_dir")
     parser.add_argument("splats", nargs="+", metavar="NAME=PLY")
+    parser.add_argument("--sets", nargs="+", default=["test", "face"], help="views to compare with (default: test face)")
     args = parser.parse_args()
     splats = {}
     for item in args.splats:
@@ -97,7 +100,7 @@ def main():
         if not path:
             parser.error(f"expected NAME=PLY, got {item}")
         splats[name] = load_ply(path)
-    means = compare(args.data, args.out_dir, splats, perceptual=lpips_metric())
+    means = compare(args.data, args.out_dir, splats, args.sets, lpips_metric())
     report = table(means, {n: len(s["means"]) for n, s in splats.items()})
     (Path(args.out_dir) / "scores.md").write_text(report + "\n")
     print(report)

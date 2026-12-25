@@ -24,6 +24,8 @@ Each method has its own folder and its own environment, because their Python and
 
 A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest. `experiments/real_person_video.sh video.mp4 some_name` then fits the splat to the whole turn. That is much better from the side and behind.
 
+[Multiface](data/multiface): a real head filmed by about 147 cameras at once, at many heights. `experiments/camera_heights.sh` uses it to measure how much a second height helps (not run on a GPU yet).
+
 ## Sharpen a face
 
 `tools/sharpen_face.py` works from ordinary photos of the person. It works out where each was taken from, and AI can make the side views that are missing:
