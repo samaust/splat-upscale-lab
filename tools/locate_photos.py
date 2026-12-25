@@ -273,7 +273,7 @@ def warp(photo, camera, target):
     return cv2.warpPerspective(photo, H, target.size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE), known
 
 
-def match(splat, faces, photo, camera, center, radius, blur=3.0):
+def match(splat, faces, photo, camera, center, radius, blur=3.0, landmarks=True):
     """Points on the splat and where the photo shows them, from landmarks and from optical flow."""
     distance = np.linalg.norm(camera.position - center)
     aimed = camera.aimed_at(center, 2 * math.asin(min(1.15 * radius / distance, 0.9)), VIEW)
@@ -293,9 +293,9 @@ def match(splat, faces, photo, camera, center, radius, blur=3.0):
         return points, (sample(solid, spots) > 0.5) & (np.linalg.norm(points - center, axis=1) < radius)
 
     found, targets, weights = [], [], []
-    # The same detector on both pictures, equally blurred, makes the same mistakes on both.
-    marks = [faces.find(to_bytes(cv2.GaussianBlur(p, (0, 0), blur))) for p in (picture, seen)]
-    if all(m is not None for m in marks):
+    # The same detector on both pictures, equally blurred, makes similar mistakes on both.
+    marks = [faces.find(to_bytes(cv2.GaussianBlur(p, (0, 0), blur))) for p in (picture, seen)] if landmarks else []
+    if marks and all(m is not None for m in marks):
         points, good = on_splat(marks[0])
         found.append(points[good])
         targets.append(marks[1][good])
@@ -328,7 +328,8 @@ def locate(splat, faces, photo, focal, known_focal, marks, center, radius, round
     prior = None if known_focal else focal
     camera = first_guess(marks, spots, focal, size, prior)
     for i in range(rounds):
-        found, spots, weights, aimed, left = match(splat, faces, photo, camera, center, radius, blur=6 if i < 2 else 3)
+        # On a blurry face the landmarks are a few millimetres off, so they only help to get close.
+        found, spots, weights, aimed, left = match(splat, faces, photo, camera, center, radius, 6 if i < 2 else 3, i < 3)
         # One pixel of the compared pictures, in pixels of the photo.
         camera = solve(found, spots, camera, weights, prior, scale=camera.focal / aimed.focal)
     return camera, left
