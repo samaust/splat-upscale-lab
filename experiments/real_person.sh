@@ -4,11 +4,12 @@
 # The person must turn slowly in front of a fixed camera, at least 45 degrees to both sides.
 # Needs methods/orbit_splat/setup.sh, methods/anchorsplat/setup.sh and, for one photo, methods/side_views/setup.sh.
 #
-# Photos 0 to 2 (front and both sides) are used. Photos 3 to 7, from other moments, only for scoring.
+# Photos 0 to 2 (front and both sides) are used, and 8 to 12 as well for the version with eight photos.
+# Photos 3 to 7, from other moments, are only for scoring.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/methods/orbit_splat/config.sh"
-[ $# -ge 2 ] || { sed -n '2,9p' "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n '2,10p' "$0"; exit 1; }
 video="$(realpath "$1")"; out="$root/outputs/real/$2"; shots="$root/work/real/$2/shots"
 tools="$root/work/tools-venv/bin"; fit="$WORK_DIR/fit-venv/bin"
 max_error="${MAX_ERROR:-0.03}"  # looser than usual: the orbit model invents the sides of the face
@@ -16,9 +17,10 @@ cd "$root"
 mkdir -p "$out" "$shots"
 
 run() { env PATH="$tools:$PATH" python "$@"; }
-[ -f "$shots/frames.json" ] || run tools/pick_frames.py "$video" "$shots" --turns ${TURNS:-0 -40 40 -20 20 0 -32 32}
+[ -f "$shots/frames.json" ] || run tools/pick_frames.py "$video" "$shots" --turns ${TURNS:-0 -40 40 -20 20 0 -32 32 -13 13 -26 -50 50}
 used=("$shots/photo_0.png" "$shots/photo_1.png" "$shots/photo_2.png")
 kept=("$shots"/photo_[3-7].png)
+more=("$shots"/photo_{8,9,10,11,12}.png)
 
 if [ ! -f "$out/fit/gaussians.ply" ]; then
   frame="$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[0]['frame'])" "$shots/frames.json")"
@@ -56,6 +58,9 @@ sharpen() {  # NAME START [options]
 sharpen three splat --photos "${used[@]}"
 sharpen three_upscaled anchorsplat --photos "${used[@]}"
 sharpen three_corrected anchorsplat --photos "${used[@]}" --correct-cameras
+MAX=$max_error; max_error=0.05  # turned further, so they match the invented sides worse
+sharpen eight_upscaled anchorsplat --photos "${used[@]}" "${more[@]}"
+max_error=$MAX
 if [ -x "$root/work/side_views/venv/bin/python" ]; then
   sharpen one_upscaled anchorsplat --photos "${used[0]}"
 fi
