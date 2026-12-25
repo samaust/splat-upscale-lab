@@ -154,3 +154,13 @@ def test_refine_moves_towards_the_enlarged_frames(tmp_path):
     assert error(refined) < 0.5 * error(start)
     with pytest.raises(ValueError):
         refine_splat.load_pair(tmp_path / "small", tmp_path)
+
+
+def test_changes_can_be_limited_to_a_sphere():
+    before = small_splat()
+    after = {**before, "sh0": before["sh0"] + 1}
+    mixed = refine_splat.keep_changes_near(before, after, (0.3, 0.3, 0.3), 0.1)
+    assert len(mixed["means"]) == 8
+    near = (mixed["means"] - 0.3).norm(dim=1) < 0.1
+    assert near.sum() == 1
+    assert torch.allclose(mixed["sh0"][near], before["sh0"][(before["means"] - 0.3).norm(dim=1) < 0.1] + 1)

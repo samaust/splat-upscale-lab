@@ -5,6 +5,7 @@
 #
 # Stage 1 films the whole body at 256 px, enlarges the video 4 times and refits the splat to it.
 # Stage 2 films the head of the stage 1 splat close up, enlarges that too, and refits to both.
+# Changes further than 16 cm from the head centre are dropped (added after the published results).
 # `*_plain` does the same with ordinary bicubic enlargement, to show what the AI adds.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,7 +34,8 @@ for kind in ai plain; do
   enlarge "$video/head_${kind}_in" "$video/head_$kind"
   [ -f "$out/video_${kind}_stage2.ply" ] ||
     python tools/refine_splat.py "$out/video_${kind}_stage1.ply" "$out/video_${kind}_stage2.ply" \
-      "$video/body=$video/body_$kind" "$video/head_${kind}_in=$video/head_$kind"
+      "$video/body=$video/body_$kind" "$video/head_${kind}_in=$video/head_$kind" \
+      --only-near $head 0.16
 done
 
 splats=(low="$out/low.ply" anchorsplat_20x="$out/anchorsplat_20x.ply"

@@ -57,6 +57,13 @@ def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual
     return trainer.splat
 
 
+def keep_changes_near(before, after, center, radius):
+    """The refitted splat inside a sphere and the original one outside it."""
+    center = torch.tensor(center, device=DEVICE)
+    inside = {k: (s["means"] - center).norm(dim=1) <= radius for k, s in (("before", before), ("after", after))}
+    return {k: torch.cat([before[k][~inside["before"]], after[k][inside["after"]]]) for k in before}
+
+
 def perceptual_loss():
     import lpips
 
@@ -73,6 +80,8 @@ def main():
     parser.add_argument("--original-weight", type=float, default=1.0)
     parser.add_argument("--perceptual-weight", type=float, default=0.1,
                         help="keeps detail that differs slightly between frames from averaging into blur; 0 turns it off")
+    parser.add_argument("--only-near", type=float, nargs=4, metavar=("X", "Y", "Z", "RADIUS"),
+                        help="keep the input splat unchanged outside this sphere, for close-ups")
     args = parser.parse_args()
     pairs = []
     for item in args.pairs:
@@ -81,7 +90,10 @@ def main():
             parser.error(f"expected ORBIT=ENLARGED, got {item}")
         pairs.append(load_pair(orbit, enlarged))
     perceptual = perceptual_loss() if args.perceptual_weight else None
-    splat = refine(load_ply(args.input), pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight)
+    before = load_ply(args.input)
+    splat = refine(before, pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight)
+    if args.only_near:
+        splat = keep_changes_near(before, splat, args.only_near[:3], args.only_near[3])
     save_ply(args.output, splat)
 
 

@@ -25,9 +25,11 @@ Use the Python from `work/tools-venv`. `experiments/rocketbox_video.sh` runs bot
 
 ## Status
 
-The filming, refitting and scoring code is tested on the CPU. SeedVR2 and the full experiment have not run on a GPU yet.
+Works on an A40 with CUDA 11.8 (2026-12-24). SeedVR2 3B takes about 3 minutes for 121 frames at 1024 px, and a refit takes another 3. [Results on Rocketbox](../../experiments/results/rocketbox_video.md): the sharpest looking face so far, but a less faithful one than AnchorSplat's.
 
 ## Things to watch
 
+- **Film small.** SeedVR2 restores a small picture boldly, but leaves a large blurry one mostly blurry, and over-sharpens one that is already clean. 256 px for a full body worked best here.
+- For a close-up, add `--only-near X Y Z RADIUS` when refitting, so the rest of the splat stays as it was.
 - The AI invents detail. It should look plausible, but it may not be this person's true face. `tools/likeness.py` measures that.
 - `tools/orbit_frames.py` assumes that Z is up and that the subject faces -Y. Other directions work, but the video starts from another side.
