@@ -1,4 +1,3 @@
-import json
 import sys
 from pathlib import Path
 
@@ -48,7 +47,12 @@ def test_stats_rejects_a_plain_point_cloud(tmp_path):
         splat_stats.stats(tmp_path / "a.ply")
 
 
-def test_score_averages_over_images_not_scenes(tmp_path):
-    path = tmp_path / "metrics.rank0.json"
-    path.write_text(json.dumps({"0": {"psnr": [30.0]}, "1": {"psnr": [36.0, 36.0]}}))
-    assert score.average(path) == {"psnr": 34.0}
+def test_score_reads_the_evaluation_log():
+    log = (
+        "2026-12-25 01:34:59,587 - utils.log_utils - INFO - Test-default: psnr: 36.5115 ssim: 0.9439 lpips: 0.0550\n"
+        "2026-12-25 01:34:59,587 - utils.log_utils - INFO - Input 3DGS: Test-default: psnr: 31.0356 ssim: 0.9172 lpips: 0.0765\n"
+    )
+    assert score.read_scores(log) == {
+        "output": {"psnr": 36.5115, "ssim": 0.9439, "lpips": 0.0550},
+        "input": {"psnr": 31.0356, "ssim": 0.9172, "lpips": 0.0765},
+    }

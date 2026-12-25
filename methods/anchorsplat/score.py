@@ -1,6 +1,10 @@
-"""Average AnchorSplat's per-image scores and compare them with the published ones."""
+"""Show the scores of AnchorSplat's own evaluation next to the published ones.
+
+They come from the evaluation's log. Its per-image JSON files are no use here: they only keep the
+last few images of each object.
+"""
 import argparse
-import json
+import re
 from pathlib import Path
 
 # "Verified metrics" table of the AnchorSplat README, 30-scene test set.
@@ -9,23 +13,15 @@ PUBLISHED = {
     "1x": {"psnr": 36.42, "ssim": 0.944, "lpips": 0.064},
     "20x": {"psnr": 36.51, "ssim": 0.944, "lpips": 0.055},
 }
+LINE = re.compile(r"(Input 3DGS: )?Test-\w+: psnr: ([\d.]+) ssim: ([\d.]+) lpips: ([\d.]+)")
 
 
-def average(path):
-    """Mean over every image of every scene, as AnchorSplat's own evaluation does."""
-    scenes = json.loads(Path(path).read_text())
-    values = {}
-    for scores in scenes.values():
-        for metric, per_image in scores.items():
-            values.setdefault(metric, []).extend(per_image)
-    return {metric: sum(v) / len(v) for metric, v in values.items()}
-
-
-def find_one(root, name):
-    matches = sorted(Path(root).rglob(name))
-    if len(matches) != 1:
-        raise SystemExit(f"Expected one {name} under {root}, found {len(matches)}")
-    return matches[0]
+def read_scores(text):
+    """Latest scores in a log: {'input': {...}, 'output': {...}}."""
+    scores = {}
+    for is_input, *values in LINE.findall(text):
+        scores["input" if is_input else "output"] = dict(zip(("psnr", "ssim", "lpips"), map(float, values)))
+    return scores
 
 
 def main():
@@ -34,13 +30,13 @@ def main():
     parser.add_argument("--variant", choices=["20x", "1x"], required=True)
     args = parser.parse_args()
 
-    rows = [
-        ("input", average(find_one(args.result_dir, "metrics_input.rank0.json"))),
-        (args.variant, average(find_one(args.result_dir, "metrics.rank0.json"))),
-    ]
+    logs = sorted(Path(args.result_dir).rglob("*.log"), key=lambda p: p.stat().st_mtime)
+    scores = read_scores("\n".join(p.read_text(errors="replace") for p in logs))
+    if len(scores) != 2:
+        raise SystemExit(f"No finished evaluation found in {args.result_dir}")
     print("| Splat | PSNR (published) | SSIM (published) | LPIPS (published) |")
     print("| --- | --- | --- | --- |")
-    for name, ours in rows:
+    for name, ours in (("input", scores["input"]), (args.variant, scores["output"])):
         ref = PUBLISHED[name]
         print(
             f"| {name} | {ours['psnr']:.2f} ({ref['psnr']:.2f}) "
