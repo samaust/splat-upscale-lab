@@ -17,6 +17,7 @@ python data/multiface/prepare.py views RECORDING OUT_DIR     # square pictures, 
 | `two` | The same, and a ring from 22 to 42 degrees above |
 | `spread` | As many as `two`, over all heights |
 | `all` | Every camera that is not kept for scoring |
+| `two-few`, `spread-few` | As `two` and `spread`, but with only as many cameras as `one` |
 | `low`, `level`, `high`, `top` | Kept for scoring: below -15 degrees, up to 15, up to 42, and above |
 
 Reference: Wuu et al., *Multiface: A Dataset for Neural Face Rendering*, 2022, [arXiv:2207.11243](https://arxiv.org/abs/2207.11243).

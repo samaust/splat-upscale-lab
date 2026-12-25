@@ -12,6 +12,7 @@ origin and the face towards -Y, and sorts the cameras into sets:
   two     the same ring and a second one from above
   spread  as many cameras as `two`, but over all heights
   all     every camera that is not kept for scoring
+  two-few, spread-few     as `two` and `spread`, but with only as many cameras as `one`
   low, level, high, top   kept for scoring, by height
 
 Multiface is by Meta, CC BY-NC 4.0: https://github.com/facebookresearch/multiface
@@ -88,10 +89,17 @@ def split(turns, heights, keep_every=5, ring=10, second=(22, 42)):
     sets["two"] = sets["one"] + [i for i in train if second[0] <= heights[i] <= second[1]]
     a, e = np.radians(turns), np.radians(heights)
     vectors = np.stack([np.sin(a) * np.cos(e), np.cos(a) * np.cos(e), np.sin(e)], 1)
-    first = min(train, key=lambda i: abs(turns[i]) + abs(heights[i]))
-    order = [first] + [i for i in train if i != first]
-    sets["spread"] = [order[k] for k in far_apart(vectors[order], len(sets["two"]))]
+
+    def pick(cameras, count):  # evenly, starting nearest to the face
+        first = min(cameras, key=lambda i: abs(turns[i]) + abs(heights[i]))
+        order = [first] + [i for i in cameras if i != first]
+        return [order[k] for k in far_apart(vectors[order], min(count, len(order)))]
+
+    few, above = len(sets["one"]), sets["two"][len(sets["one"]):]
+    sets["spread"] = pick(train, len(sets["two"]))
     sets["all"] = train
+    sets["two-few"] = pick(sets["one"], few - few // 2) + (pick(above, few // 2) if above else [])
+    sets["spread-few"] = pick(train, few)
     return sets
 
 

@@ -58,6 +58,8 @@ def test_sets_do_not_overlap_and_cover_all_heights():
     assert not kept & set(sets["all"]) and len(kept) + len(sets["all"]) == len(turns)
     assert set(heights[sets["one"]]) == {0} and set(heights[sets["two"]]) == {0, 30}
     assert len(set(sets["spread"])) == len(sets["two"]) and set(heights[sets["spread"]]) == {-25, 0, 30, 60}
+    assert len(set(sets["two-few"])) == len(sets["one"]) and set(heights[sets["two-few"]]) == {0, 30}
+    assert len(set(sets["spread-few"])) == len(sets["one"]) and set(heights[sets["spread-few"]]) == {-25, 0, 30, 60}
 
 
 def test_the_views_show_the_same_as_the_recording(tmp_path):

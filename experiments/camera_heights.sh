@@ -3,7 +3,7 @@
 # Needs tools/setup.sh and "methods/orbit_splat/setup.sh fit" (for the outlines), and 30 GB of disk.
 #
 # The same real head is fitted from a single ring of cameras, from two rings, from as many cameras at all heights,
-# and from all cameras. Each result is scored on cameras that were kept out, from below, level, high and the top.
+# and from all cameras. Two more fits have only as many cameras as the single ring. Each result is scored on cameras that were kept out, from below, level, high and the top.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/methods/orbit_splat/config.sh"
@@ -19,7 +19,7 @@ recording="$(cat "work/multiface/$person/recording.txt")"
 [ -f "$data/transforms_all.json" ] || python data/multiface/prepare.py views "$recording" "$data" | tee "$out/sets.txt"
 
 splats=()
-for name in one two spread all; do
+for name in one two-few spread-few two spread all; do
   [ -f "$out/$name.ply" ] || python tools/fit_splat.py "$data" "$out/$name.ply" --set "$name" --steps "$steps" --points 30000
   splats+=("$name=$out/$name.ply")
 done
