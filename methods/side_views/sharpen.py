@@ -16,8 +16,8 @@ from PIL import Image
 PROMPT = (
     "Image 1 is a blurry photo of the same person as in image 2. Make image 1 sharp and detailed, like a real "
     "photograph in perfect focus. Take the face, eyes, eyebrows, mouth, skin and hair from image 2: it must clearly be "
-    "the same person, of the same age. Keep everything else from image 1: the camera angle, the direction of the head, "
-    "the position and size in the picture, the outline, the clothes, the lighting and the plain white background."
+    "the same person, of the same age. The head stays turned to the side exactly as in image 1, and the eyes look the "
+    "same way as the head, not at the camera. Keep everything else from image 1: the camera angle, the position and size in the picture, the outline, the clothes, the lighting and the plain white background."
 )
 MODELS = {
     "klein": ("black-forest-labs/FLUX.2-klein-4B", "Flux2KleinPipeline",
