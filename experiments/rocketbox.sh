@@ -8,6 +8,7 @@ name="${1:-Male_Adult_13}"
 data="$root/work/rocketbox-renders/$name"
 out="$root/outputs/rocketbox/$name"
 python="$root/work/tools-venv/bin/python"
+export PATH="$root/work/tools-venv/bin:$PATH"  # gsplat calls ninja if it still has to compile
 mkdir -p "$out"
 
 if [ ! -f "$data/transforms_face.json" ]; then

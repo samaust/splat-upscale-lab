@@ -8,6 +8,7 @@ venv="$root/work/tools-venv"
 export VIRTUAL_ENV="$venv"
 uv pip install torch==2.1.2 torchvision==0.16.2 --index-url https://download.pytorch.org/whl/cu118
 uv pip install "numpy<2" setuptools==69.5.1 ninja gsplat==1.5.3 plyfile pillow lpips==0.1.4 pytest
+export PATH="$venv/bin:$PATH"  # gsplat calls ninja to compile itself
 "$venv/bin/python" -c "
 import torch
 from gsplat.cuda._backend import _C
