@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+# Downloaded code, weights and datasets, and generated results
+work/
+outputs/
+*.ply
+*.pth
+*.pt
