@@ -4,6 +4,9 @@
 
 VIEWS is a folder made by tools/side_views.py. Writes OUT_DIR/<view>_<seed>.png, several tries per
 view: tools/pick_views.py keeps the best one.
+
+--start sets how much of the blurry view the model may replace. At 1 it paints from scratch and is only
+shown the view, so it may turn the head. Below 1 it paints over the view itself, which holds the pose.
 """
 import argparse
 from pathlib import Path
@@ -30,6 +33,29 @@ def on_white(path, size):
     return Image.alpha_composite(white, picture).convert("RGB").resize((size, size), Image.LANCZOS)
 
 
+def paint_over(pipe, view, start, steps, generator):
+    """Settings that make a pipeline begin from the view under some noise, instead of from noise alone."""
+    import numpy as np
+    import torch
+    from diffusers import FlowMatchEulerDiscreteScheduler
+
+    # The noise levels below are final: the pipeline must not reshape them.
+    pipe.scheduler = FlowMatchEulerDiscreteScheduler.from_config(
+        pipe.scheduler.config, use_dynamic_shifting=False, shift=1.0, shift_terminal=None)
+    even = np.linspace(1, 1 / steps, steps)
+    levels = start * 3 * even / (1 + 2 * even)  # more steps at high noise, where the picture is decided
+    pixels = pipe.image_processor.preprocess(view, height=view.height, width=view.width)
+    pixels = pixels.to("cuda", torch.bfloat16)
+    qwen = hasattr(pipe, "latent_channels")
+    with torch.no_grad():
+        clean = pipe._encode_vae_image(pixels.unsqueeze(2) if qwen else pixels, generator)
+    noise = torch.randn(clean.shape, generator=generator, dtype=torch.float32).to(clean)
+    latents = (1 - start) * clean + start * noise
+    if qwen:
+        latents = pipe._pack_latents(latents, 1, latents.shape[1], *latents.shape[-2:])
+    return {"latents": latents, "sigmas": levels.tolist()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("views")
@@ -38,6 +64,7 @@ def main():
     parser.add_argument("--model", choices=MODELS, default="qwen")
     parser.add_argument("--seeds", type=int, default=4, help="tries per view")
     parser.add_argument("--steps", type=int, help="denoising steps, instead of the model's usual number")
+    parser.add_argument("--start", type=float, default=1.0, help="0 to 1; see above")
     parser.add_argument("--size", type=int, default=1024)
     parser.add_argument("--prompt", default=PROMPT)
     args = parser.parse_args()
@@ -53,9 +80,12 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     photo = on_white(args.photo, args.size)
     for path in sorted((Path(args.views) / "frames").glob("*.png")):
+        view = on_white(path, args.size)
         for seed in range(args.seeds):
-            picture = pipe(image=[on_white(path, args.size), photo], prompt=args.prompt, height=args.size,
-                           width=args.size, generator=torch.Generator("cpu").manual_seed(seed), **settings).images[0]
+            generator = torch.Generator("cpu").manual_seed(seed)
+            extra = paint_over(pipe, view, args.start, settings["num_inference_steps"], generator) if args.start < 1 else {}
+            picture = pipe(image=[view, photo], prompt=args.prompt, height=args.size, width=args.size,
+                           generator=generator, **settings, **extra).images[0]
             picture.save(out_dir / f"{path.stem}_{seed}.png")
             print(f"{path.stem} try {seed}", flush=True)
     print(f"Most GPU memory used: {torch.cuda.max_memory_allocated() / 2**30:.0f} GB")

@@ -5,7 +5,7 @@
 VIEWS comes from side_views.py and SHARPENED from methods/side_views/sharpen.py. Each try is moved
 back onto the splat's drawing, because image editors tend to shift or resize a picture slightly, and
 gets back the drawing's broad colours. The best try is the one that looks most like the real photo to
-a face recognition model. OUT_DIR/photos can then be given to `refine_splat.py --photos`.
+a face recognition model. A view is left out if every try of it changed the pose. OUT_DIR/photos can then be given to `refine_splat.py --photos`.
 
 --truth DATA/closeup 1 2 also scores every try against the true pictures. It never affects the choice.
 """
@@ -97,12 +97,13 @@ def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, trut
         if not tries:
             raise ValueError(f"No sharpened pictures for {frame['file_path']} in {sharpened}")
         # A try that had to move a lot changed the pose or the framing.
-        usable = [t for t in tries if t[0]["shift"] <= max_shift * size] or tries
-        best = max(usable, key=lambda t: t[0]["like the photo"])
-        best[0]["chosen"] = True
-        path = f"photos/{i + 1:03d}.png"
-        Image.fromarray((best[1] * 255).round().astype(np.uint8)).save(out_dir / path)
-        frames.append({"file_path": path, "transform_matrix": frame["transform_matrix"]})
+        usable = [t for t in tries if t[0]["shift"] <= max_shift * size]
+        if usable:
+            best = max(usable, key=lambda t: t[0]["like the photo"])
+            best[0]["chosen"] = True
+            path = f"photos/{i + 1:03d}.png"
+            Image.fromarray((best[1] * 255).round().astype(np.uint8)).save(out_dir / path)
+            frames.append({"file_path": path, "transform_matrix": frame["transform_matrix"]})
         rows += [row for row, _ in tries]
         strips.append([drawing, *(p for _, p in tries), true if truth else reference])
         if truth:
