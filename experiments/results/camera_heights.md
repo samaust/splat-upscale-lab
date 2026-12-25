@@ -37,13 +37,13 @@ LPIPS, lower is better:
 | `spread` | 0.167 | 0.159 | 0.141 | 0.152 |
 | `all` | **0.163** | 0.155 | 0.143 | **0.151** |
 
-- **One height is not enough from above.** The hair breaks up, the face gets smears, and the shoulders dissolve. From the top the head is not recognisable as this one.
+- **One height is not enough from above.** The hair breaks up, the face gets smears, and the shoulders dissolve. From the top, the hair is mostly noise.
 - **A second ring repairs the view from above**, with no more cameras than before. It does little for the view from below, and the parting on top of the head is still missing.
 - **Cameras at all heights also bring back the top and the underside.** With 34 cameras this is already better there than two full rings with 58.
-- **The price is small.** With the same number of cameras, the level view loses 0.6 to 0.8 dB.
-- **After that, more cameras help everywhere**, but less than the heights did.
+- **The price is small.** With the same number of cameras, the level view loses 0.6 to 0.8 dB, and gets slightly softer.
+- **More cameras help too**: from 34 to 117 at all heights adds 2 to 3 dB from every side.
 
-For filming a person: a slow spiral from below the chin to above the head is worth more than a second turn at the same height. If only two turns are possible, take one at the height of the face and one from about 30° above.
+For filming a person, this suggests a slow spiral from below the chin to above the head instead of one turn at one height. If two turns are easier: one at the height of the face and one from about 30° above. Neither has been tried with a single moving camera.
 
 ## The whole picture
 
