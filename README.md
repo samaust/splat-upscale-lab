@@ -4,10 +4,12 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 
 | Method | Works from | Status |
 | --- | --- | --- |
-| [AnchorSplat](methods/anchorsplat) | the splat alone | Scripts ready, GPU run pending |
+| [AnchorSplat](methods/anchorsplat) | the splat alone | Works, published scores reproduced |
 | [SuperGaussian](https://github.com/adobe-research/SuperGaussian) | the splat, through a video upscaler | Planned |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
+
+First results: [upscaling a low-resolution splat of a person](experiments/results/rocketbox.md).
 
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 
@@ -15,12 +17,27 @@ Each method has its own folder and its own environment, because their Python and
 
 [Rocketbox](data/rocketbox): a computer-generated person rendered from known cameras, so results can be measured against the truth.
 
-## Compare splats
+## Run the experiment
+
+On a Linux machine with an NVIDIA GPU, the CUDA 11.8 toolkit and [uv](https://docs.astral.sh/uv/):
 
 ```bash
-pip install numpy plyfile
-python tools/splat_stats.py before.ply after.ply
+tools/setup.sh
+methods/anchorsplat/setup.sh
+experiments/rocketbox.sh Male_Adult_13
 ```
+
+This takes about 15 minutes after the installs, on an RTX A5000.
+
+## Tools
+
+| Script | Use |
+| --- | --- |
+| `tools/splat_stats.py` | Gaussian count, size and opacity of one or more `.ply` files (no GPU needed) |
+| `tools/fit_splat.py` | Fit a splat to rendered views, at full or reduced resolution |
+| `tools/compare_splats.py` | Score splats against true renders, with side-by-side pictures |
+| `tools/turntable.py` | Side-by-side turntable video |
+| `tools/adjust_splat.py` | Fill gaps or remove faint Gaussians, without AI |
 
 ## Tests
 
@@ -28,3 +45,5 @@ python tools/splat_stats.py before.ply after.ply
 pip install numpy plyfile pytest
 pytest
 ```
+
+With `torch` and `gsplat` installed, this also fits and scores a tiny splat on the CPU, in about a minute.

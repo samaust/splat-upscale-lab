@@ -20,11 +20,14 @@ methods/anchorsplat/benchmark.sh                         # compare with the publ
 
 ## Status
 
-| Check | Result |
-| --- | --- |
-| Full pipeline on CPU with untrained weights | Works: the 17,020-Gaussian demo gives 17,020 (1x) and 340,400 (20x), as documented upstream |
-| `setup.sh` on a GPU | Not run yet |
-| Published scores reproduced | Not run yet |
+Installed and run on an RTX A5000 with CUDA 11.8 on 2026-12-24. The published 20x scores on the 30-object test set are reproduced (1x was not run to the end):
+
+| Splat | PSNR (published) | SSIM (published) | LPIPS (published) |
+| --- | --- | --- | --- |
+| input | 31.04 (31.04) | 0.917 (0.917) | 0.076 (0.077) |
+| 20x | 36.51 (36.51) | 0.944 (0.944) | 0.055 (0.055) |
+
+Their evaluation trims each result to the true outline before scoring, which hides blurry edges. Our [Rocketbox experiment](../../experiments/results/rocketbox.md) does not.
 
 ## Differences from the upstream instructions
 
@@ -34,6 +37,7 @@ methods/anchorsplat/benchmark.sh                         # compare with the publ
 ## Things to watch
 
 - The 20x model multiplies the file size too. A scene with 1 million Gaussians would become 20 million, so use `1x` or set `MAX_INPUT_GAUSSIANS` for large scenes. That limit drops Gaussians at random, which leaves gaps.
+- Most of the 20x Gaussians are nearly invisible (62% on the demo, 72% on Rocketbox), but removing them still lowers quality.
 - It was trained on single synthetic objects. Full scenes are outside what the paper measures.
 
 ## Test without a GPU
