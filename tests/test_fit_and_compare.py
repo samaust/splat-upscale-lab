@@ -191,6 +191,21 @@ def test_photos_sharpen_the_splat(photo_scene):
     assert error(refined) < 0.5 * error(start)
 
 
+def test_the_first_photo_can_count_more(photo_scene):
+    truth, film, photos = photo_scene
+    wrong = {**photos, "color": photos["color"].clone()}
+    wrong["color"][1:] = 0  # the other photos show a black subject
+    start = {**truth, "scales": truth["scales"] + 0.6}
+
+    def error(share):
+        splat = refine_splat.refine(start, [film], steps=60, photos=wrong, photo_share=1, first_photo_share=share)
+        with torch.no_grad():
+            picture = splats.render(splat, photos["viewmats"][0], photos["K"], 32, torch.ones(3))[0]
+        return (picture - (photos["color"][0] + 1 - photos["alpha"][0])).abs().mean().item()
+
+    assert error(0.95) < error(0.1)
+
+
 def test_camera_errors_are_corrected(photo_scene):
     truth, film, photos = photo_scene
     right = photos["viewmats"]
