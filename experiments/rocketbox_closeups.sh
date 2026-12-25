@@ -4,7 +4,8 @@
 #
 # Each run refits a splat to 1, 3 or 8 true close-ups of the head, while it must still match the
 # low-resolution film of the whole body. `moved` runs put the cameras 1 degree and 1 cm off, as
-# positions estimated from real photos would be; `corrected` lets the refit fix them.
+# positions estimated from real photos would be; `corrected` lets the refit fix them. `slow` runs
+# change shapes 10 times more slowly than colours, which stops a single photo from bending the head.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 name="${1:-Male_Adult_13}"
@@ -37,6 +38,10 @@ if [ -f "$out/video_ai_stage1.ply" ]; then
     splats+=("ai_$count=$photos/ai_$count.ply")
   done
 fi
+for count in 1 3; do
+  refit "anchor_${count}_slow" "$out/anchorsplat_20x.ply" "$count" --shape-rate 0.1
+  splats+=("anchor_${count}_slow=$photos/anchor_${count}_slow.ply")
+done
 refit anchor_3_moved "$out/anchorsplat_20x.ply" 3 --camera-error 1 1
 refit anchor_3_corrected "$out/anchorsplat_20x.ply" 3 --camera-error 1 1 --correct-cameras
 splats+=(anchor_3_moved="$photos/anchor_3_moved.ply" anchor_3_corrected="$photos/anchor_3_corrected.ply" ceiling="$out/ceiling.ply")

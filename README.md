@@ -6,11 +6,11 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | --- | --- | --- |
 | [AnchorSplat](methods/anchorsplat) | the splat alone | Works, published scores reproduced |
 | [Video upscaling](methods/video_upscale), the SuperGaussian recipe with SeedVR2 | the splat alone | Works: sharper face, weaker likeness |
-| [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Code ready, GPU run pending |
+| [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Works best: sharp and faithful from 3 photos |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
 
-Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md).
+Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md).
 
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 
