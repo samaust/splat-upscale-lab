@@ -9,7 +9,7 @@ python methods/orbit_splat/cut_out.py OUT_DIR                # in the environmen
 python data/multiface/prepare.py views RECORDING OUT_DIR     # square pictures, cameras, and sets
 ```
 
-`experiments/camera_heights.sh` does all of it.
+`experiments/camera_heights.sh` does all of it ([results](../../experiments/results/camera_heights.md)).
 
 | Set | Cameras |
 | --- | --- |

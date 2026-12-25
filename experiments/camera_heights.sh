@@ -3,7 +3,8 @@
 # Needs tools/setup.sh and "methods/orbit_splat/setup.sh fit" (for the outlines), and 30 GB of disk.
 #
 # The same real head is fitted from a single ring of cameras, from two rings, from as many cameras at all heights,
-# and from all cameras. Two more fits have only as many cameras as the single ring. Each result is scored on cameras that were kept out, from below, level, high and the top.
+# and from all cameras. Two more fits have only as many cameras as the single ring. Each result is scored on cameras
+# that were kept out, from below, level, high and the top. Takes about 40 minutes on an A40.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/methods/orbit_splat/config.sh"
