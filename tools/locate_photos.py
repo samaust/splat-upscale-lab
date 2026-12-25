@@ -135,12 +135,20 @@ def surface(splat, camera):
                         2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3)
     reach = ((rays[:, None] @ axes)[:, 0] * s["scales"].exp()).norm(dim=1, keepdim=True)
     fronts = s["means"] - reach * rays
-    low, high = fronts.amin(0), fronts.amax(0)
-    # The points are drawn as if they were colours.
+    forward, shift = torch.tensor(camera.R[2], dtype=torch.float32, device=DEVICE), float(camera.t[2])
+    depths = fronts @ forward + shift
+    low, high = depths.min(), depths.max()
+    # The depth is drawn as if it were a colour.
     s.update(opacities=torch.logit((1 - (1 - alpha[visible]) ** 20).clamp(max=0.9999)),
-             sh0=((fronts - low) / (high - low) - 0.5)[:, None] / SH0, shN=torch.zeros_like(s["shN"]))
-    points, cover, _ = render(s, *settings(camera), torch.zeros(3, device=DEVICE))
-    return (points / cover.clamp_min(1e-6) * (high - low) + low).cpu().numpy()
+             sh0=(((depths - low) / (high - low) - 0.5) / SH0)[:, None, None].expand(-1, 1, 3), shN=torch.zeros_like(s["shN"]))
+    picture, cover, _ = render(s, *settings(camera), torch.zeros(3, device=DEVICE))
+    depth = (picture[..., :1] / cover.clamp_min(1e-6) * (high - low) + low).cpu().numpy()
+    depth = cv2.GaussianBlur(cv2.medianBlur(depth, 5), (0, 0), camera.size[0] / 200)
+    # The direction comes from the pixel: a Gaussian that covers it can have its middle some way beside it.
+    y, x = np.indices(depth.shape, np.float32) + 0.5
+    middle = camera.size[0] / 2
+    seen = np.stack([(x - middle) / camera.focal, (y - middle) / camera.focal, np.ones_like(x)], -1) * depth[..., None]
+    return ((seen - camera.t) @ camera.R).astype(np.float32)
 
 
 def to_bytes(picture):

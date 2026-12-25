@@ -91,7 +91,10 @@ def test_the_skin_of_a_see_through_splat_is_found():
              "quats": np.tile([1.0, 0, 0, 0], (count, 1)), "opacities": np.full(count, -1.5),
              "sh0": np.zeros((count, 1, 3)), "shN": np.zeros((count, 15, 3))}
     splat = {k: torch.tensor(v, dtype=torch.float32) for k, v in splat.items()}
-    depth = lp.surface(splat, camera)[20:44, 20:44, 1]
+    skin = lp.surface(splat, camera)
+    y, x = np.indices((64, 64)) + 0.5
+    assert np.allclose(camera.project(skin.reshape(-1, 3)), np.c_[x.ravel(), y.ravel()], atol=0.01)
+    depth = skin[20:44, 20:44, 1]
     assert np.abs(depth).max() < 0.004  # the average of the layers would be at 0.01 or more
 
 
