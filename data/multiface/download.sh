@@ -15,7 +15,7 @@ for name in metadata.tar "images--$expression.tar"; do
   curl -fL --retry 5 -C - -sS -o "$name" "$base/$name"
   sum="$(awk -v n="$name" '{f = $NF; sub(/.*\//, "", f); if (f == n) print $1}' CHECKSUM)"
   [ "$(md5sum "$name" | cut -d' ' -f1)" = "$sum" ] || { echo "$name is damaged" >&2; exit 1; }
-  tar -xf "$name"
+  tar --no-same-owner -xf "$name"
   rm "$name"
   touch "$name.done"
 done
