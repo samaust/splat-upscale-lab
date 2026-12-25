@@ -21,7 +21,7 @@ Each method has its own folder and its own environment, because their Python and
 
 [Rocketbox](data/rocketbox): a computer-generated person rendered from known cameras, so results can be measured against the truth.
 
-A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest.
+A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest. `experiments/real_person_video.sh` fits the splat to the whole video instead (not tried on a GPU yet).
 
 ## Sharpen a face
 
@@ -86,6 +86,9 @@ This takes about 15 minutes after the installs, on an RTX A5000.
 | `tools/sharpen_face.py` | Sharpen a face from real photos, or from one photo and AI side views |
 | `tools/locate_photos.py` | Work out where photos of a person were taken from, relative to a splat |
 | `tools/pick_frames.py` | Take photos of a turning person out of a video |
+| `tools/video_frames.py` | Take sharp frames all along a video |
+| `tools/fit_video.py` | Fit a splat to a video of a person who turns around in front of a fixed camera |
+| `tools/score_video.py` | Compare splats with frames of that video that were kept out, also from the side and behind |
 | `tools/turn_splat.py` | Turn a splat so that Z is up, and give it a real size |
 | `tools/score_photos.py` | Compare splats of a real person with photos that were kept out |
 | `tools/refine_splat.py` | Refit a splat to enlarged frames of itself, or to real close-ups |

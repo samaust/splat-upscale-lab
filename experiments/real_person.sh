@@ -5,11 +5,11 @@
 # Needs methods/orbit_splat/setup.sh, methods/anchorsplat/setup.sh and, for one photo, methods/side_views/setup.sh.
 #
 # Photos 0 to 2 (front and both sides) are used, and 8 to 12 as well for the version with eight photos.
-# Photos 3 to 7, from other moments, are only for scoring.
+# Photos 3 to 7, from other moments, are only for scoring. VERSIONS="eight_upscaled" makes only some versions.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/methods/orbit_splat/config.sh"
-[ $# -ge 2 ] || { sed -n '2,10p' "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n '2,11p' "$0"; exit 1; }
 video="$(realpath "$1")"; out="$root/outputs/real/$2"; shots="$root/work/real/$2/shots"
 tools="$root/work/tools-venv/bin"; fit="$WORK_DIR/fit-venv/bin"
 max_error="${MAX_ERROR:-0.03}"  # looser than usual: the orbit model invents the sides of the face
@@ -50,7 +50,9 @@ fov="$(sed -n 's/.*--fov //p' "$out/placement.txt")"
   tee -a "$out/placement.txt"
 
 splats=(splat="$out/splat.ply" anchorsplat="$out/anchorsplat.ply")
+versions="${VERSIONS:-three three_upscaled three_corrected eight_upscaled one_upscaled}"
 sharpen() {  # NAME START [options]
+  [[ " $versions " == *" $1 "* ]] || return 0
   local target="$out/$1.ply" start="$out/$2.ply"; shift 2
   [ -f "$target" ] || run tools/sharpen_face.py "$start" "$target" --original "$out/splat.ply" --fov "$fov" --max-error "$max_error" "$@"
   splats+=("$(basename "$target" .ply)=$target")

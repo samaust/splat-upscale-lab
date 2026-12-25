@@ -6,11 +6,14 @@ import torch
 from gsplat.cuda._torch_impl import _fully_fused_projection, _quat_scale_to_covar_preci, _spherical_harmonics
 
 
-def rasterization(means, quats, scales, opacities, colors, viewmats, Ks, width, height, sh_degree, backgrounds):
+def rasterization(means, quats, scales, opacities, colors, viewmats, Ks, width, height, sh_degree=None, backgrounds=None):
     covars, _ = _quat_scale_to_covar_preci(quats, scales, True, False, triu=False)
     radii, means2d, depths, conics, _ = _fully_fused_projection(means, covars, viewmats, Ks, width, height)
-    eye = torch.linalg.inv(viewmats)[0, :3, 3]
-    rgb = (_spherical_harmonics(sh_degree, means - eye, colors) + 0.5).clamp_min(0)
+    if sh_degree is None:
+        rgb = colors
+    else:
+        eye = torch.linalg.inv(viewmats)[0, :3, 3]
+        rgb = (_spherical_harmonics(sh_degree, means - eye, colors) + 0.5).clamp_min(0)
 
     ys, xs = torch.meshgrid(torch.arange(height) + 0.5, torch.arange(width) + 0.5, indexing="ij")
     pixels = torch.stack([xs, ys], dim=-1).reshape(-1, 1, 2)

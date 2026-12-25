@@ -99,8 +99,8 @@ def load_views(folder, name, size=None, device=DEVICE):
     }
 
 
-def render(splat, viewmat, K, size, background, sh_degree=None):
-    """Draw one view. Returns the image (H, W, 3), the alpha (H, W, 1) and gsplat's info."""
+def rasterize(means, quats, scales, opacities, colors, viewmat, K, width, height, background, sh_degree=None):
+    """Draw Gaussians. Without a degree, `colors` holds one RGB value for each."""
     if CPU:
         from cpu_renderer import rasterization
 
@@ -109,24 +109,18 @@ def render(splat, viewmat, K, size, background, sh_degree=None):
         from gsplat import rasterization
 
         kwargs = {"packed": False}
+    image, alpha, info = rasterization(means, quats, scales, opacities, colors, viewmat[None], K[None], width, height,
+                                       sh_degree=sh_degree, backgrounds=background[None], **kwargs)
+    return image[0], alpha[0], info
+
+
+def render(splat, viewmat, K, size, background, sh_degree=None):
+    """Draw one view. Returns the image (H, W, 3), the alpha (H, W, 1) and gsplat's info."""
     colors = torch.cat([splat["sh0"], splat["shN"]], dim=1)
     if sh_degree is None:
         sh_degree = int(round(colors.shape[1] ** 0.5)) - 1
-    image, alpha, info = rasterization(
-        splat["means"],
-        splat["quats"] / splat["quats"].norm(dim=-1, keepdim=True),
-        splat["scales"].exp(),
-        torch.sigmoid(splat["opacities"]),
-        colors,
-        viewmat[None],
-        K[None],
-        size,
-        size,
-        sh_degree=sh_degree,
-        backgrounds=background[None],
-        **kwargs,
-    )
-    return image[0], alpha[0], info
+    return rasterize(splat["means"], splat["quats"] / splat["quats"].norm(dim=-1, keepdim=True), splat["scales"].exp(),
+                     torch.sigmoid(splat["opacities"]), colors, viewmat, K, size, size, background, sh_degree)
 
 
 def ssim(a, b, window=11):
