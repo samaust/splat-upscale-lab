@@ -5,7 +5,9 @@
 MOTION.json and FRAMES are from fit_video.py. The splats must all be in the pose of the first frame. The position of
 the body and the head in each kept frame starts between those of the frames around it, and is then improved for each
 splat on its own, so that no splat has an advantage. Scores cover the head. Likeness is the agreement of a face
-recognition model, only for frames that show the face.
+recognition model, only for frames that show the face. "Above" are frames from more than 25 degrees higher than the
+first frame, from all sides. FRAMES may also be other pictures of the same moment, with a known "movement" for each,
+as data/rocketbox/turning.py makes them.
 """
 import argparse
 
@@ -14,15 +16,18 @@ import torch
 from compare_splats import label, lpips_metric, to_image
 from PIL import Image
 from splats import DEVICE, load_ply
-from turning import Frames, View, align, between, load_motion
+from turning import Frames, View, align, between, head_views, load_motion
 
-GROUPS = {"front": (0, 50), "side": (50, 115), "back": (115, 181)}
+GROUPS = {"front": (0, 50), "side": (50, 115), "back": (115, 181), "above": None}
+ABOVE = 25  # degrees higher than the camera of the first frame
 
 
-def group_of(turn):
+def group_of(turn, height=0):
     """Which side of the head the camera sees."""
+    if height > ABOVE:
+        return "above"
     away = abs((turn + 180) % 360 - 180)
-    return next(name for name, (low, high) in GROUPS.items() if low <= away < high)
+    return next(name for name, (low, high) in list(GROUPS.items())[:3] if low <= away < high)
 
 
 def table(rows):
@@ -55,11 +60,16 @@ def main(argv=None):
     motion, frames = load_motion(args.motion), Frames(args.frames, kept=True)
     if not len(frames):
         raise SystemExit(f"{args.frames} has no kept frames")
+    if frames.size != list(motion["camera"]["size"]):
+        raise SystemExit(f"The frames have {frames.size} pixels, the camera {motion['camera']['size']}")
     faces, perceptual = FaceFinder(), lpips_metric()
     model = InceptionResnetV1(pretrained="vggface2").eval().to(DEVICE)
-    camera, person, (whole, near) = motion["camera"], motion["person"], motion["boxes"]
-    head = View(camera, near, min(args.height, near[3] - near[1]))
-    small = [View(camera, whole, 270), View(camera, near, 200)]
+    camera, person = motion["camera"], motion["person"]
+    known = [person.way_from(row["movement"]) if "movement" in row else
+             between(row["seconds"], motion["seconds"], motion["ways"], motion["poses"]) for row in frames.rows]
+    ways, poses = zip(*known)
+    head, near = (head_views(camera, person, motion["head"], ways, poses, frames.size, h) for h in (args.height, 200))
+    small = [[View(camera, frames.box(), 270)] * len(frames), near]
     parts = [p.float() / 255 for p in frames.cut([*small, head])]
     white = torch.ones(3, device=DEVICE)
 
@@ -76,7 +86,7 @@ def main(argv=None):
         if marks is not None:  # a square around the face
             low, high = marks.min(0), marks.max(0)
             middle, half = (low + high) / 2, (high - low).max() * 0.65
-            box = [int(v) for v in (*np.maximum(middle - half, 0), *np.minimum(middle + half, [head.width, head.height]))]
+            box = [int(v) for v in (*np.maximum(middle - half, 0), *np.minimum(middle + half, [head[0].width, head[0].height]))]
         truths.append(truth)
         boxes.append(box)
     rows, columns = [], [[label(to_image(t), "video") for t in truths]]
@@ -84,12 +94,12 @@ def main(argv=None):
         name, _, path = item.partition("=")
         splat, column = load_ply(path), []
         for i, truth in enumerate(truths):
-            turn, pose = between(frames.seconds[i], motion["seconds"], motion["turns"], motion["poses"])
-            pose, _ = align(splat, person, turn, pose, [(v, p[i]) for v, p in zip(small, parts)], blurs=(0.025, 0))
-            pose, _ = align(splat, person, turn, pose, [(small[0], parts[0][i]), (head, parts[2][i])], blurs=(0,))
+            way, pose = ways[i], poses[i]
+            pose, _ = align(splat, person, way, pose, [(v[i], p[i]) for v, p in zip(small, parts)], blurs=(0.025, 0))
+            pose, _ = align(splat, person, way, pose, [(small[0][i], parts[0][i]), (head[i], parts[2][i])], blurs=(0,))
             with torch.no_grad():
-                drawn = head.draw(splat, person, turn, pose, white)[0].clamp(0, 1)
-                group = group_of(turn + torch.rad2deg(pose[8]).item())
+                drawn = head[i].draw(splat, person, way, pose, white)[0].clamp(0, 1)
+                group = group_of(way[0].item() + torch.rad2deg(pose[8]).item(), way[1].item())
                 likeness = None
                 if boxes[i] and group == "front":
                     likeness = torch.nn.functional.cosine_similarity(embed(truth, boxes[i]), embed(drawn, boxes[i])).item()
