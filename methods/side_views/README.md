@@ -22,13 +22,11 @@ Asking a model for a new angle directly would be simpler, but nobody would know 
 tools/setup.sh
 methods/side_views/setup.sh
 
-python tools/side_views.py input.ply DATA/closeup views --turn -45 0 --turn 45 0
-work/side_views/venv/bin/python methods/side_views/sharpen.py views DATA/closeup/000.png tries --model qwen
-python tools/pick_views.py views tries DATA/closeup chosen
-python tools/refine_splat.py input.ply output.ply body_orbit --photos chosen/photos --shape-rate 0.1 --only-near X Y Z RADIUS
+source work/tools-venv/bin/activate
+python tools/sharpen_face.py input.ply output.ply --photos DATA/closeup --use 0 --distance 1.7
 ```
 
-Use the Python from `work/tools-venv` where no other is given. `experiments/rocketbox_single_photo.sh` runs all of it on a Rocketbox character.
+This does all four steps. [The main README](../../README.md#sharpen-a-face) explains the options. To run the steps one by one, use `tools/side_views.py`, `methods/side_views/sharpen.py`, `tools/pick_views.py` and `tools/refine_splat.py`. `experiments/rocketbox_single_photo.sh` does that on a Rocketbox character and scores the result.
 
 ## Status
 
@@ -38,7 +36,7 @@ Works on an A40 with 48 GB (2026-12-25). [Results on Rocketbox](../../experiment
 
 ## Things to watch
 
-- **Look at `tries.jpg`.** An editor likes to turn the head to match the photo. Such tries show up as a large shift and are left out, but a small turn can pass.
+- **Look at `output_work/chosen/tries.jpg`.** An editor likes to turn the head to match the photo. Such tries show up as a large shift and are left out, but a small turn can pass.
 - **Start from the blurry splat, not from one refitted to the front photo.** Its streaks led the model to a different, younger man.
 - The sides are still a guess. A scar or a haircut that the front photo does not show cannot come back.
 - The two side views are made separately, so they may not agree with each other or with the photo.

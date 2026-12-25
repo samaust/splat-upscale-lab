@@ -1,0 +1,188 @@
+"""Sharpen the face of a splat, from several real photos or from one photo and AI side views.
+
+Three real photos, front and both sides (best):
+
+    python tools/sharpen_face.py input.ply output.ply --photos DATA/closeup --use 0 1 2
+
+One real photo, with the sides sharpened by AI:
+
+    python tools/sharpen_face.py input.ply output.ply --photos DATA/closeup --use 0 --distance 1.7
+
+Two real photos, with AI for the side that is missing:
+
+    python tools/sharpen_face.py input.ply output.ply --photos DATA/closeup --use 0 1 --side-views ai --turn 45 0
+
+--photos is a folder of square pictures of the same size, on a transparent or white background. Their
+cameras are in transforms_<folder name>.json beside it, in the NeRF/Blender convention with Z up. Lengths
+are in the splat's units, here metres. The cameras must be right: 1 degree and 1 cm off undoes the gain.
+
+AI side views need methods/side_views/setup.sh and a GPU with 48 GB. Look at WORK_DIR/chosen/tries.jpg
+before trusting them: the sides are a guess. The splat outside --radius around the head is not changed.
+"""
+import argparse
+import json
+import math
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import torch
+from refine_splat import keep_changes_near, load_pair, load_photos, looked_at, perceptual_loss, refine
+from splats import load_ply, save_ply
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def options(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("input", help="splat to sharpen, best after AnchorSplat")
+    parser.add_argument("output")
+    group = parser.add_argument_group("photos")
+    group.add_argument("--photos", required=True, help="folder of real photos, e.g. DATA/closeup")
+    group.add_argument("--use", type=int, nargs="+", metavar="INDEX",
+                       help="which photos, counted from 0 in the order of the camera file (default: all). "
+                            "The first should show the face from the front")
+    group.add_argument("--side-views", choices=("auto", "real", "ai"), default="auto",
+                       help="real: use only the photos. ai: add AI-sharpened views to them. "
+                            "auto (default): ai for one photo, real for more")
+    group.add_argument("--correct-cameras", action="store_true", help="fix small errors in the photos' cameras; "
+                       "not with AI views, whose cameras are exact")
+    group = parser.add_argument_group("where the head is")
+    group.add_argument("--center", type=float, nargs=3, metavar=("X", "Y", "Z"),
+                       help="middle of the head (default: where the photos' cameras look)")
+    group.add_argument("--distance", type=float, help="from the first photo's camera to the head, instead of --center")
+    group.add_argument("--radius", type=float, default=0.2, help="nothing further than this from the middle changes (default: 0.2)")
+    group = parser.add_argument_group("AI side views")
+    group.add_argument("--turn", type=float, nargs=2, action="append", metavar=("DEGREES", "TILT"),
+                       help="a view to add, as degrees around and up from the first photo; repeat for more. A positive "
+                            "turn goes to the right of someone facing the person (default: -45 0 and 45 0)")
+    group.add_argument("--model", choices=("qwen", "klein"), default="qwen")
+    group.add_argument("--tries", type=int, default=2, help="pictures per view; the best one is kept")
+    group.add_argument("--start", type=float, default=1.0,
+                       help="below 1, e.g. 0.9, paints over the blurry view: safer pose, less sharp")
+    group.add_argument("--reuse-views", action="store_true", help="take the AI views of the last run from WORK_DIR")
+    group.add_argument("--ai-python", default=str(ROOT / "work/side_views/venv/bin/python"), help=argparse.SUPPRESS)
+    group = parser.add_argument_group("refit")
+    group.add_argument("--original", help="splat that the result must still match from afar: the one before "
+                                          "upscaling, if there is one (default: the input)")
+    group.add_argument("--film", help="folder made by orbit_frames.py from that splat, to save time")
+    group.add_argument("--steps", type=int, default=4000)
+    group.add_argument("--shape-rate", type=float,
+                       help="how fast shapes change compared with colours (default: 0.1 up to 3 views, 1 for more)")
+    group.add_argument("--perceptual-weight", type=float, default=0.1)
+    group.add_argument("--resolution", type=int, default=1024, help="picture size for the match from afar")
+    group.add_argument("--work-dir", help="for the film, the AI views and all tries (default: OUTPUT without .ply, plus _work)")
+    args = parser.parse_args(argv)
+
+    folder = Path(args.photos)
+    cameras = folder.parent / f"transforms_{folder.name}.json"
+    if not cameras.is_file():
+        parser.error(f"{cameras} not found: the photos need known cameras")
+    count = len(json.loads(cameras.read_text())["frames"])
+    args.use = args.use or list(range(count))
+    if len(set(args.use)) < len(args.use) or not all(0 <= i < count for i in args.use):
+        parser.error(f"--use takes different numbers from 0 to {count - 1}")
+    if args.side_views == "auto":
+        args.side_views = "ai" if len(args.use) == 1 else "real"
+    if args.center and args.distance:
+        parser.error("Give --center or --distance, not both")
+    if len(args.use) == 1 and not (args.center or args.distance):
+        parser.error("One photo does not tell how far the head is: add --center X Y Z or --distance LENGTH")
+    if args.side_views == "ai":
+        if args.correct_cameras:
+            parser.error("--correct-cameras works with real photos only")
+        if not args.reuse_views and not Path(args.ai_python).is_file():
+            parser.error("Run methods/side_views/setup.sh first, or use --side-views real")
+        args.turn = args.turn or [[-45, 0], [45, 0]]
+    elif args.turn or args.reuse_views:
+        parser.error("--turn and --reuse-views need --side-views ai")
+    args.work_dir = Path(args.work_dir) if args.work_dir else Path(args.output).with_suffix("").with_name(
+        Path(args.output).stem + "_work")
+    return args
+
+
+def head(photos, center=None, distance=None):
+    """Middle of the head, and how far in front of the first camera it is."""
+    camera = torch.linalg.inv(photos["viewmats"][0])
+    position, forward = camera[:3, 3], camera[:3, 2]
+    if center:
+        middle = torch.tensor(center, device=position.device)
+    elif distance:
+        middle = position + distance * forward
+    else:
+        middle = looked_at(photos["viewmats"])
+    distance = torch.dot(middle - position, forward).item()
+    if distance <= 0:
+        raise SystemExit("The head is behind the first photo's camera: check --center and the cameras")
+    return middle.tolist(), distance
+
+
+def run_editor(args, views, photo, out_dir):
+    subprocess.run([args.ai_python, str(ROOT / "methods/side_views/sharpen.py"), str(views), str(photo), str(out_dir),
+                    "--model", args.model, "--seeds", str(args.tries), "--start", str(args.start)], check=True)
+
+
+def add_side_views(args, splat, distance):
+    """A set with the real photos and the AI views that kept the pose."""
+    from orbit_frames import film
+    from pick_views import likeness_scorer, pick, table
+    from side_views import turned
+
+    chosen, views, tries = (args.work_dir / name for name in ("chosen", "views", "tries"))
+    if args.reuse_views:
+        if not (chosen / "transforms_photos.json").is_file():
+            raise SystemExit(f"No AI views in {chosen}: run once without --reuse-views")
+        return chosen / "photos"
+    for old in (chosen, views, tries):  # leftovers would be mistaken for new pictures
+        shutil.rmtree(old, ignore_errors=True)
+    folder = Path(args.photos)
+    info = json.loads((folder.parent / f"transforms_{folder.name}.json").read_text())
+    first = info["frames"][args.use[0]]
+    camera = np.array(first["transform_matrix"])
+    film(splat, views, [turned(camera, *turn, distance) for turn in args.turn], info["camera_angle_x"], info["w"])
+    run_editor(args, views, folder.parent / first["file_path"], tries)
+    rows = pick(views, tries, folder, chosen, likeness_scorer(), args.use[0], also=args.use[1:])
+    text = table(rows)
+    (chosen / "tries.md").write_text(text + "\n")
+    print(text)
+    kept = {row["view"] for row in rows if row.get("chosen")}
+    for i, (turn, tilt) in enumerate(args.turn, 1):
+        if i not in kept:
+            print(f"Left out the view at {turn:g} {tilt:g}: every try changed the pose. More --tries may help.")
+    if not kept:
+        raise SystemExit(f"No usable AI view. See {chosen / 'tries.jpg'}, then try more --tries or --start 0.9")
+    print(f"Check the AI views in {chosen / 'tries.jpg'}")
+    return chosen / "photos"
+
+
+def main(argv=None):
+    args = options(argv)
+    splat = load_ply(args.input)
+    photos = load_photos(args.photos)
+    photos = {**photos, **{k: photos[k][args.use] for k in ("color", "alpha", "viewmats")}}
+    center, distance = head(photos, args.center, args.distance)
+    print(f"{len(args.use)} real photo(s), {args.side_views} side views, head at {' '.join(f'{c:.3f}' for c in center)}")
+    if args.side_views == "ai":
+        photos = load_photos(add_side_views(args, splat, distance))
+    count = len(photos["color"])
+    rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
+
+    orbit_dir = args.film
+    if not orbit_dir:
+        from orbit_frames import film, framing, orbit
+
+        original = load_ply(args.original) if args.original else splat
+        middle, size = framing(original)
+        orbit_dir, fov = args.work_dir / "film", math.radians(30)
+        film(original, orbit_dir, orbit(middle, size / math.sin(fov / 2) * 1.02, 121, 2, -15, 45), fov, 256)
+    print(f"Refitting to {count} views, shape rate {rate:g}")
+    perceptual = perceptual_loss() if args.perceptual_weight else None
+    result = refine(splat, [load_pair(orbit_dir, size=args.resolution)], args.steps, 1.0, perceptual,
+                    args.perceptual_weight, photos=photos, correct_cameras=args.correct_cameras, shape_rate=rate)
+    save_ply(args.output, keep_changes_near(splat, result, center, args.radius))
+    print(f"Saved {args.output}")
+
+
+if __name__ == "__main__":
+    main()

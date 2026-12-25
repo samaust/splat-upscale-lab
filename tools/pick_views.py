@@ -69,8 +69,11 @@ def likeness_scorer():
     return score
 
 
-def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, truth=None):
-    """Writes the chosen set and a picture of all the tries. Returns one row of scores per try."""
+def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, truth=None, also=()):
+    """Writes the chosen set and a picture of all the tries. Returns one row of scores per try.
+
+    The set starts with the real photo that the tries are compared with, then has the ones in `also`.
+    """
     views, photos, out_dir = Path(views), Path(photos), Path(out_dir)
     info = json.loads((photos.parent / f"transforms_{photos.name}.json").read_text())
     drawn = json.loads((views / "transforms_frames.json").read_text())
@@ -78,10 +81,13 @@ def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, trut
     if drawn["w"] != size or abs(drawn["camera_angle_x"] - info["camera_angle_x"]) > 1e-6:
         raise ValueError("The views and the photo must have the same size and field of view")
     (out_dir / "photos").mkdir(parents=True, exist_ok=True)
-    real = info["frames"][photo]
-    Image.open(photos.parent / real["file_path"]).save(out_dir / "photos/000.png")
-    frames = [{**real, "file_path": "photos/000.png"}]
-    reference = read(photos.parent / real["file_path"])
+    frames = []
+    for i in (photo, *also):
+        real = info["frames"][i]
+        path = f"photos/{len(frames):03d}.png"
+        Image.open(photos.parent / real["file_path"]).save(out_dir / path)
+        frames.append({**real, "file_path": path})
+    reference = read(photos.parent / info["frames"][photo]["file_path"])
     rows, strips = [], []
     for i, frame in enumerate(drawn["frames"]):
         drawing = read(views / frame["file_path"])
@@ -101,7 +107,7 @@ def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, trut
         if usable:
             best = max(usable, key=lambda t: t[0]["like the photo"])
             best[0]["chosen"] = True
-            path = f"photos/{i + 1:03d}.png"
+            path = f"photos/{len(frames):03d}.png"
             Image.fromarray((best[1] * 255).round().astype(np.uint8)).save(out_dir / path)
             frames.append({"file_path": path, "transform_matrix": frame["transform_matrix"]})
         rows += [row for row, _ in tries]
