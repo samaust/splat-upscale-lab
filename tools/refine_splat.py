@@ -71,7 +71,7 @@ def reduce(image, factor):
 
 
 def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual_weight=0.0, crop=256, log_every=1000,
-           photos=None, photo_share=0.5, correct_cameras=False, shape_rate=1.0, first_photo_share=None):
+           photos=None, photo_share=0.5, correct_cameras=False, shape_rate=1.0):
     torch.manual_seed(0)
     white = torch.ones(3, device=DEVICE)
     trainer = Trainer(splat, steps, scene_scale(pairs[0]["viewmats"]), shape_rate)
@@ -91,9 +91,6 @@ def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual
     for _ in range(steps):
         if photos and torch.rand(()).item() < photo_share:
             i = torch.randint(len(photos["viewmats"]), ()).item()
-            if first_photo_share and len(photos["viewmats"]) > 1:
-                first = torch.rand(()).item() < first_photo_share
-                i = 0 if first else torch.randint(1, len(photos["viewmats"]), ()).item()
             viewmat = cameras(i) if cameras else photos["viewmats"][i]
             image, _ = trainer.draw(viewmat, photos["K"], photos["size"], white)
             loss = sharpness_loss(image, photos["color"][i] + 1 - photos["alpha"][i])
@@ -165,8 +162,6 @@ def main():
                         help="keep the input splat unchanged outside this sphere, for close-ups")
     parser.add_argument("--photos", help="set of real close-ups, e.g. DATA/closeup")
     parser.add_argument("--photo-count", type=int, help="use only the first N")
-    parser.add_argument("--first-photo-share", type=float, metavar="SHARE",
-                        help="how much of the photos' time goes to the first one, when the others are less reliable")
     parser.add_argument("--correct-cameras", action="store_true", help="fix small errors in the photos' cameras")
     parser.add_argument("--shape-rate", type=float, default=1.0,
                         help="below 1, change mostly colours; for one or two photos, which say little about shape")
@@ -183,8 +178,7 @@ def main():
     perceptual = perceptual_loss() if args.perceptual_weight else None
     before = load_ply(args.input)
     splat = refine(before, pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight,
-                   photos=photos, correct_cameras=args.correct_cameras, shape_rate=args.shape_rate,
-                   first_photo_share=args.first_photo_share)
+                   photos=photos, correct_cameras=args.correct_cameras, shape_rate=args.shape_rate)
     if args.only_near:
         splat = keep_changes_near(before, splat, args.only_near[:3], args.only_near[3])
     save_ply(args.output, splat)

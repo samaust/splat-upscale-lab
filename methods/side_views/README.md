@@ -32,10 +32,14 @@ Use the Python from `work/tools-venv` where no other is given. `experiments/rock
 
 ## Status
 
-Code ready, GPU run pending. The cameras, the clean-up and the choice are tested without a GPU; the two models have not been run yet.
+Works on an A40 with 48 GB (2026-12-25). [Results on Rocketbox](../../experiments/results/rocketbox_single_photo.md): one front photo plus two sharpened views gives a head that is clean from every side, which the photo alone does not. He looks slightly younger, and three real photos are still better.
+
+`qwen` takes about 2.5 minutes per picture and uses 41 GB of GPU memory. Use it rather than `klein`, which is far quicker but turns the head towards the camera.
 
 ## Things to watch
 
+- **Look at `tries.jpg`.** An editor likes to turn the head to match the photo. Such tries show up as a large shift and are left out, but a small turn can pass.
+- **Start from the blurry splat, not from one refitted to the front photo.** Its streaks led the model to a different, younger man.
 - The sides are still a guess. A scar or a haircut that the front photo does not show cannot come back.
 - The two side views are made separately, so they may not agree with each other or with the photo.
 - The photo needs a known camera, as in every close-up test here.

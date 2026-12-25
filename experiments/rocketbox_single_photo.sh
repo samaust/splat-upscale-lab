@@ -3,10 +3,8 @@
 # Needs experiments/rocketbox.sh, tools/setup.sh and methods/side_views/setup.sh.
 #
 # Only the front photo is real. The side views are taken from exactly where the 2nd and 3rd real close-ups
-# are, so the result can be compared with a refit to three real photos (`real`). Two guides are tried: the
-# AnchorSplat result, which is blurry but sound (`blurry`), and that splat after a refit to the front photo,
-# which is sharper but streaky from the side (`refitted`).
-# Optional: MODELS="klein qwen", SEEDS=4, STEPS=4000 for each refit.
+# are, so the result can be compared with a refit to three real photos (`real`).
+# Optional: MODELS="qwen klein", STARTS="1 0.9" (see sharpen.py), SEEDS=2, STEPS=4000 for each refit.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 name="${1:-Male_Adult_13}"
@@ -30,23 +28,22 @@ refit() {  # NAME PHOTOS COUNT
 refit front "$data/closeup" 1
 refit real "$data/closeup" 3
 splats=(anchorsplat="$start" front="$work/front.ply")
-for guide in blurry refitted; do
-  views="$work/views_$guide"
-  source="$start"; [ "$guide" = refitted ] && source="$work/front.ply"
-  # From the front photo (10 degrees, -2 up) to the real side photos (-45, 5 up) and (45, 12 up).
-  [ -f "$views/transforms_frames.json" ] ||
-    python tools/side_views.py "$source" "$data/closeup" "$views" --turn -55 7 --turn 35 14
-  for model in ${MODELS:-klein qwen}; do
-    run="$work/${model}_$guide"
+views="$work/views"
+# From the front photo (10 degrees, -2 up) to the real side photos (-45, 5 up) and (45, 12 up).
+[ -f "$views/transforms_frames.json" ] ||
+  python tools/side_views.py "$start" "$data/closeup" "$views" --turn -55 7 --turn 35 14
+for model in ${MODELS:-qwen}; do
+  for strength in ${STARTS:-1}; do
+    run="$work/${model}_$strength"
     [ -f "$run/sharpened/done" ] || {
       "$root/work/side_views/venv/bin/python" methods/side_views/sharpen.py "$views" "$data/closeup/000.png" \
-        "$run/sharpened" --model "$model" --seeds "${SEEDS:-4}"
+        "$run/sharpened" --model "$model" --start "$strength" --seeds "${SEEDS:-2}"
       touch "$run/sharpened/done"
     }
-    echo "$model, $guide guide"
+    echo "$model, start $strength"
     python tools/pick_views.py "$views" "$run/sharpened" "$data/closeup" "$run" --truth 1 2
-    refit "${model}_$guide" "$run/photos" 3
-    splats+=("${model}_$guide=$work/${model}_$guide.ply")
+    refit "${model}_$strength" "$run/photos" 3
+    splats+=("${model}_$strength=$work/${model}_$strength.ply")
   done
 done
 splats+=(real="$work/real.ply")

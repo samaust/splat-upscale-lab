@@ -6,7 +6,8 @@ VIEWS is a folder made by tools/side_views.py. Writes OUT_DIR/<view>_<seed>.png,
 view: tools/pick_views.py keeps the best one.
 
 --start sets how much of the blurry view the model may replace. At 1 it paints from scratch and is only
-shown the view, so it may turn the head. Below 1 it paints over the view itself, which holds the pose.
+shown the view, so it may turn the head. Below 1 it paints over the view itself, which holds the pose but
+tends to stay blurry. With the prompt below, the large model holds the pose at 1.
 """
 import argparse
 from pathlib import Path
@@ -17,13 +18,15 @@ PROMPT = (
     "Image 1 is a blurry photo of the same person as in image 2. Make image 1 sharp and detailed, like a real "
     "photograph in perfect focus. Take the face, eyes, eyebrows, mouth, skin and hair from image 2: it must clearly be "
     "the same person, of the same age. The head stays turned to the side exactly as in image 1, and the eyes look the "
-    "same way as the head, not at the camera. Keep everything else from image 1: the camera angle, the position and size in the picture, the outline, the clothes, the lighting and the plain white background."
+    "same way as the head, not at the camera. Keep everything else from image 1: the camera angle, the position and size "
+    "in the picture, the outline, the clothes, the lighting and the plain white background."
 )
+# The revisions are pinned, so that a later update cannot change the results.
 MODELS = {
-    "klein": ("black-forest-labs/FLUX.2-klein-4B", "Flux2KleinPipeline",
+    "klein": ("black-forest-labs/FLUX.2-klein-4B", "e7b7dc27f91deacad38e78976d1f2b499d76a294", "Flux2KleinPipeline",
               {"num_inference_steps": 4, "guidance_scale": 1.0}),
-    "qwen": ("Qwen/Qwen-Image-Edit-2511", "QwenImageEditPlusPipeline",
-             {"num_inference_steps": 40, "true_cfg_scale": 4.0, "negative_prompt": " ", "guidance_scale": 1.0}),
+    "qwen": ("Qwen/Qwen-Image-Edit-2511", "6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9", "QwenImageEditPlusPipeline",
+             {"num_inference_steps": 20, "true_cfg_scale": 4.0, "negative_prompt": " ", "guidance_scale": 1.0}),
 }
 
 
@@ -33,14 +36,14 @@ def on_white(path, size):
     return Image.alpha_composite(white, picture).convert("RGB").resize((size, size), Image.LANCZOS)
 
 
-def read_prompts(pipeline, name, prompts, pictures):
+def read_prompts(pipeline, source, prompts, pictures):
     """Turn the prompts and pictures into the numbers the Qwen painter needs, then free the memory.
 
     The part that reads and the part that paints do not fit together in 48 GB.
     """
     import torch
 
-    reader = pipeline.from_pretrained(name, transformer=None, vae=None, torch_dtype=torch.bfloat16, device_map="cuda")
+    reader = pipeline.from_pretrained(**source, transformer=None, vae=None, device_map="cuda")
     small = [[p.resize((384, 384), Image.LANCZOS) for p in pair] for pair in pictures]
     with torch.no_grad():
         read = [[reader.encode_prompt(prompt, image=pair)[0] for prompt in prompts] for pair in small]
@@ -78,7 +81,7 @@ def main():
     parser.add_argument("photo")
     parser.add_argument("out_dir")
     parser.add_argument("--model", choices=MODELS, default="qwen")
-    parser.add_argument("--seeds", type=int, default=4, help="tries per view")
+    parser.add_argument("--seeds", type=int, default=2, help="tries per view")
     parser.add_argument("--steps", type=int, help="denoising steps, instead of the model's usual number")
     parser.add_argument("--start", type=float, default=1.0, help="0 to 1; see above")
     parser.add_argument("--size", type=int, default=1024)
@@ -87,20 +90,21 @@ def main():
     import diffusers
     import torch
 
-    name, pipeline, settings = MODELS[args.model]
+    name, revision, pipeline, settings = MODELS[args.model]
+    source = {"pretrained_model_name_or_path": name, "revision": revision, "torch_dtype": torch.bfloat16}
     settings = {**settings, **({"num_inference_steps": args.steps} if args.steps else {})}
     pipeline = getattr(diffusers, pipeline)
     paths = sorted((Path(args.views) / "frames").glob("*.png"))
     photo = on_white(args.photo, args.size)
     pictures = [[on_white(path, args.size), photo] for path in paths]
     if args.model == "qwen":
-        read = read_prompts(pipeline, name, (args.prompt, settings.pop("negative_prompt")), pictures)
+        read = read_prompts(pipeline, source, (args.prompt, settings.pop("negative_prompt")), pictures)
         prompts = [{"prompt_embeds": wanted, "negative_prompt_embeds": unwanted} for wanted, unwanted in read]
-        pipe = pipeline.from_pretrained(name, text_encoder=None, torch_dtype=torch.bfloat16, device_map="cuda")
+        pipe = pipeline.from_pretrained(**source, text_encoder=None, device_map="cuda")
         pipe.vae.enable_tiling()
     else:
         prompts = [{"prompt": args.prompt}] * len(paths)
-        pipe = pipeline.from_pretrained(name, torch_dtype=torch.bfloat16, device_map="cuda")
+        pipe = pipeline.from_pretrained(**source, device_map="cuda")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     for path, pair, prompt in zip(paths, pictures, prompts):
