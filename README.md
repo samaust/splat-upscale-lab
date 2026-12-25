@@ -11,6 +11,10 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 
+## Test data
+
+[Rocketbox](data/rocketbox): a computer-generated person rendered from known cameras, so results can be measured against the truth.
+
 ## Compare splats
 
 ```bash
