@@ -11,7 +11,7 @@ source "$root/methods/orbit_splat/config.sh"
 [ $# -ge 2 ] || { sed -n '2,9p' "$0"; exit 1; }
 video="$(realpath "$1")"; out="$root/outputs/real/$2"; shots="$root/work/real/$2/shots"
 tools="$root/work/tools-venv/bin"; fit="$WORK_DIR/fit-venv/bin"
-max_error="${MAX_ERROR:-0.02}"
+max_error="${MAX_ERROR:-0.03}"  # looser than usual: the orbit model invents the sides of the face
 cd "$root"
 mkdir -p "$out" "$shots"
 
@@ -55,6 +55,7 @@ sharpen() {  # NAME START [options]
 }
 sharpen three splat --photos "${used[@]}"
 sharpen three_upscaled anchorsplat --photos "${used[@]}"
+sharpen three_corrected anchorsplat --photos "${used[@]}" --correct-cameras
 if [ -x "$root/work/side_views/venv/bin/python" ]; then
   sharpen one_upscaled anchorsplat --photos "${used[0]}"
 fi
