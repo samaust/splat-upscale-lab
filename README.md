@@ -14,7 +14,7 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 
 Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
 
-On a real person: [sharpened with a few frames of a video](experiments/results/real_person.md), and [fitted to the whole video](experiments/results/turning_video.md), which is the best result so far. [How many camera heights a head needs](experiments/results/camera_heights.md): one is not enough for the view from above.
+On a real person: [sharpened with a few frames of a video](experiments/results/real_person.md), and [fitted to the whole video](experiments/results/turning_video.md), which is the best result so far. [How many camera heights a head needs](experiments/results/camera_heights.md): one is not enough for the view from above. [A rising camera](experiments/results/rising_camera.md) solves that, so far on a made-up video.
 
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 
@@ -24,7 +24,7 @@ Each method has its own folder and its own environment, because their Python and
 
 A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest. `experiments/real_person_video.sh video.mp4 some_name` then fits the splat to the whole turn. That is much better from the side and behind.
 
-The camera may also move, for example from the height of the face to above the head while the person turns twice: put `MOVING=1` before that command, or use `tools/fit_video.py --moving-camera`. `experiments/rocketbox_rising.sh` compares this with a fixed camera. Finding the camera works in tests without a GPU; the whole fit has not been run on one yet.
+The camera may also move, for example from the height of the face to above the head while the person turns twice: put `MOVING=1` before that command, or use `tools/fit_video.py --moving-camera`. On a made-up video this repairs the view from above and also improves the other sides ([results](experiments/results/rising_camera.md)). It has not been tried on a real one.
 
 [Multiface](data/multiface): a real head filmed by about 147 cameras at once, at many heights. `experiments/camera_heights.sh` uses it to measure how much more heights help ([results](experiments/results/camera_heights.md)).
 
