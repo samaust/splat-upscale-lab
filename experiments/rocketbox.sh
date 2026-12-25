@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fit a low-resolution splat of a Rocketbox character, upscale it, and score everything on true renders.
 # Usage: experiments/rocketbox.sh [CHARACTER]      e.g. Male_Adult_13
+# Optional: RENDER_THREADS=N limits Blender's CPU threads.
 # Run tools/setup.sh and methods/anchorsplat/setup.sh first. Steps already done are skipped.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,7 +22,8 @@ if [ ! -f "$data/transforms_face.json" ]; then
     uv venv --python 3.11 "$blender"
     VIRTUAL_ENV="$blender" uv pip install bpy==5.0.1 numpy
   fi
-  "$blender/bin/python" "$root/data/rocketbox/render.py" "$source_dir/Assets/Avatars/Adults/$name" "$data"
+  "$blender/bin/python" "$root/data/rocketbox/render.py" "$source_dir/Assets/Avatars/Adults/$name" "$data" \
+    --threads "${RENDER_THREADS:-0}"
 fi
 
 [ -f "$out/low.ply" ] || "$python" "$root/tools/fit_splat.py" "$data" "$out/low.ply" --size 256

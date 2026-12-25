@@ -96,8 +96,11 @@ def make_material(textures, name):
     return material
 
 
-def setup_render(samples):
+def setup_render(samples, threads):
     scene = bpy.context.scene
+    if threads:
+        scene.render.threads_mode = "FIXED"
+        scene.render.threads = threads
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
     scene.cycles.samples = samples
@@ -158,6 +161,8 @@ def main():
     parser.add_argument("out_dir")
     parser.add_argument("--size", type=int, default=1024)
     parser.add_argument("--samples", type=int, default=32)
+    parser.add_argument("--threads", type=int, default=0,
+                        help="CPU threads; set it in a container that shows more cores than it grants")
     parser.add_argument("--train", type=int, default=120)
     parser.add_argument("--test", type=int, default=20)
     parser.add_argument("--sets", nargs="+", default=["train", "test", "face"], choices=["train", "test", "face"])
@@ -166,7 +171,7 @@ def main():
     out = Path(args.out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     low, high, head, nose = load_character(args.character)
-    scene, camera = setup_render(args.samples)
+    scene, camera = setup_render(args.samples, args.threads)
 
     center = (low + high) / 2
     radius = np.linalg.norm(high - low) / 2
