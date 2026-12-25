@@ -137,3 +137,9 @@ def test_the_first_guess_takes_a_slice_of_landmarks():
     spots = np.c_[truth.project(points), np.zeros(len(points))][:, :2]  # as FaceFinder.find returns them
     camera = lp.first_guess(points, spots, truth.focal, truth.size, None)
     assert np.linalg.norm(camera.position - truth.position) < 1e-3
+
+
+def test_one_zoom_is_chosen_for_all_photos():
+    # Each photo has its own favourite, but only 1000 suits them all.
+    errors = {900: [0.0, 0.5, 0.5], 1000: [0.1, 0.1, 0.1], 1300: [0.6, 0.0, 0.1]}
+    assert lp.shared_focal(errors.get, sorted(errors)) == 1000

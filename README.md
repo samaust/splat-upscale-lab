@@ -41,6 +41,7 @@ python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg --
 | `--photos` | The photos, front one first. Or one folder of pictures with known cameras, with `--use 0 1 2` to choose some |
 | `--fov DEGREES` | Width of view of the photos, if it is not in their EXIF data. Otherwise it is estimated |
 | `--ignore-exif` | For photos that were cropped after they were taken |
+| `--same-zoom` | For photos from one camera at one zoom, like frames of a video. One zoom for all is much more certain |
 | `--side-views real`, `ai` or `auto` | Only the photos, or AI views as well. `auto` uses AI when there is one photo |
 | `--turn DEGREES TILT` | An AI view to add, measured from the first photo. Repeat for more |
 | `--tries 4` | More tries per AI view, about 2.5 minutes each |

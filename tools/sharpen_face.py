@@ -45,6 +45,10 @@ def options(argv=None):
     group.add_argument("--fov", type=float, nargs="+", metavar="DEGREES",
                        help="width of view of the photos, one number or one per photo (default: from EXIF, or estimated)")
     group.add_argument("--ignore-exif", action="store_true", help="for photos that were cropped: estimate the zoom")
+    group.add_argument("--same-zoom", action="store_true", help="one camera at one zoom took all photos, like frames of "
+                       "a video: estimate one zoom for all of them")
+    group.add_argument("--max-error", type=float, default=0.02, metavar="PART",
+                       help="refuse photos that match the splat worse than this part of the face's height (default: 0.02)")
     group.add_argument("--use", type=int, nargs="+", metavar="INDEX",
                        help="which pictures of the folder, counted from 0 in the order of the camera file (default: all). "
                             "The first should show the face from the front")
@@ -98,8 +102,8 @@ def options(argv=None):
         cameras = args.photos.parent / f"transforms_{args.photos.name}.json"
         if not cameras.is_file():
             parser.error(f"{cameras} not found: give the photos themselves to have their cameras worked out")
-        if args.fov or args.ignore_exif:
-            parser.error("--fov and --ignore-exif are for photos, not for a folder with known cameras")
+        if args.fov or args.ignore_exif or args.same_zoom:
+            parser.error("--fov, --ignore-exif and --same-zoom are for photos, not for a folder with known cameras")
         info = json.loads(cameras.read_text())
         count = len(info["frames"])
     args.use = args.use or list(range(count))
@@ -149,7 +153,8 @@ def find_cameras(args, splat):
     placed = args.work_dir / "placed"
     shutil.rmtree(placed, ignore_errors=True)
     fovs = args.fov * len(args.photos) if args.fov and len(args.fov) == 1 else args.fov
-    if place(splat, args.photos, placed, fovs, args.center, ignore_exif=args.ignore_exif) < len(args.photos):
+    if place(splat, args.photos, placed, fovs, args.center, max_error=args.max_error, ignore_exif=args.ignore_exif,
+             same_zoom=args.same_zoom) < len(args.photos):
         raise SystemExit("Not every photo could be placed: run again without the ones that were left out")
     return placed / "photos"
 

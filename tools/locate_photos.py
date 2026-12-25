@@ -11,7 +11,8 @@ as the splat. For each one this:
   3. cuts the person out and turns the photo into the square, centred picture that sharpen_face.py needs.
 
 The zoom comes from --fov or the photo's EXIF data. Without either it is estimated, which is less certain.
-Use --ignore-exif for photos that were cropped after they were taken.
+Use --ignore-exif for photos that were cropped after they were taken, and --same-zoom for photos from one camera
+at one zoom, like frames of a video: one zoom that suits all of them is much more certain than one for each.
 Look at OUT_DIR/check.jpg: the outline and the face of each photo must lie on those of the splat.
 """
 import argparse
@@ -339,6 +340,12 @@ def locate(splat, faces, photo, focal, known_focal, marks, center, radius, round
     return camera, left
 
 
+def shared_focal(place_all, focals):
+    """The one of `focals` with which all photos fit best. `place_all` gives the error of each photo for a focal."""
+    totals = [sum(place_all(focal)) for focal in focals]
+    return focals[int(np.argmin(totals))]
+
+
 def focal_length(image, fov=None, ignore_exif=False):
     """Focal length in pixels from the width of view or EXIF, or None."""
     if fov:
@@ -396,6 +403,7 @@ def main(argv=None):
     parser.add_argument("--fov", type=float, nargs="+", metavar="DEGREES",
                         help="width of view of the photos: one number, or one per photo")
     parser.add_argument("--ignore-exif", action="store_true", help="estimate the zoom even if the photo states it")
+    parser.add_argument("--same-zoom", action="store_true", help="one camera at one zoom took all photos, e.g. a video")
     parser.add_argument("--center", type=float, nargs=3, metavar=("X", "Y", "Z"), help="middle of the head, if it is not found")
     parser.add_argument("--radius", type=float, help="with --center: about the height of the face")
     parser.add_argument("--size", type=int, default=1024, help="of the finished pictures")
@@ -408,34 +416,55 @@ def main(argv=None):
     fovs = (args.fov or [None]) * (1 if args.fov and len(args.fov) > 1 else len(args.photos))
 
     place(load_ply(args.splat), args.photos, args.out_dir, fovs, args.center, args.radius, args.size, args.keep_colours,
-          args.max_error, args.ignore_exif)
+          args.max_error, args.ignore_exif, args.same_zoom)
 
 
 def place(splat, photos, out_dir, fovs=None, center=None, radius=None, size=1024, keep_colours=False, max_error=0.02,
-          ignore_exif=False):
+          ignore_exif=False, same_zoom=False):
     """Writes OUT_DIR/photos, their cameras and a picture to check them. Returns how many could be placed."""
     faces = FaceFinder()
     marks, center, height = find_head(splat, faces, center, radius)
     print(f"Head on the splat: middle {' '.join(f'{c:.3f}' for c in center)}, face height {height:.3f}")
-    placed = []
+    pictures = []
     for path, fov in zip(photos, fovs or [None] * len(photos)):
         image = ImageOps.exif_transpose(Image.open(path))
-        focal = focal_length(image, fov, ignore_exif)
-        known = focal is not None
         rgba = np.asarray(image.convert("RGBA"), np.float32) / 255
         photo = rgba[..., :3] * rgba[..., 3:] + 1 - rgba[..., 3:]
+        pictures.append((path, photo, rgba[..., 3], focal_length(image, fov, ignore_exif)))
+
+    def attempt(photo, focal):
+        """The camera and its error, or None and the problem. Without a focal length, estimates it."""
         try:
-            camera, left = locate(splat, faces, photo, focal or 1.1 * max(image.size), known, marks, center, height)
+            return locate(splat, faces, photo, focal or 1.1 * max(photo.shape), focal is not None, marks, center, height)
         except ValueError as problem:
-            print(f"{path}: left out, {problem}")
+            return None, problem
+
+    shared = None
+    if same_zoom and len(pictures) > 1 and all(focal is None for *_, focal in pictures):
+        if len({photo.shape for _, photo, *_ in pictures}) > 1:
+            raise SystemExit("--same-zoom needs photos of the same size")
+        cameras = [attempt(photo, None)[0] for _, photo, *_ in pictures]
+        focals = sorted(camera.focal for camera in cameras if camera)
+        if focals:
+            # A photo that cannot be placed counts like a bad one.
+            shared = shared_focal(lambda f: [min(left, 0.1 * height) if camera else 0.1 * height for camera, left in
+                                             (attempt(photo, f) for _, photo, *_ in pictures)], focals)
+            width = pictures[0][1].shape[1]
+            print(f"One zoom for all photos: --fov {math.degrees(2 * math.atan(width / 2 / shared)):.1f}")
+    placed = []
+    for path, photo, own_alpha, focal in pictures:
+        note = "zoom shared" if shared else "zoom known" if focal else "zoom estimated"
+        camera, left = attempt(photo, shared or focal)
+        if camera is None:
+            print(f"{path}: left out, {left}")
             continue
         where = camera.position - center
-        note = f"{np.linalg.norm(where):.2f} away, {'zoom known' if known else 'zoom estimated'}, typical error {left / height:.1%} of the face"
+        note = f"{np.linalg.norm(where):.2f} away, {note}, typical error {left / height:.1%} of the face"
         if left > max_error * height:
             print(f"{path}: left out, {note}")
             continue
         print(f"{path}: {note}")
-        placed.append((path, photo, rgba[..., 3], camera))
+        placed.append((path, photo, own_alpha, camera))
     if not placed:
         raise SystemExit("No photo could be placed")
 

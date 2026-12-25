@@ -11,6 +11,7 @@ source "$root/methods/orbit_splat/config.sh"
 [ $# -ge 2 ] || { sed -n '2,9p' "$0"; exit 1; }
 video="$(realpath "$1")"; out="$root/outputs/real/$2"; shots="$root/work/real/$2/shots"
 tools="$root/work/tools-venv/bin"; fit="$WORK_DIR/fit-venv/bin"
+max_error="${MAX_ERROR:-0.02}"
 cd "$root"
 mkdir -p "$out" "$shots"
 
@@ -37,14 +38,19 @@ fi
 [ -f "$out/splat.ply" ] || run tools/turn_splat.py "$out/fit/gaussians.ply" "$out/splat.ply" --up y --face-height 0.19
 [ -f "$out/anchorsplat.ply" ] || methods/anchorsplat/upscale.sh "$out/splat.ply" "$out/anchorsplat.ply" 20x
 
-# The same cameras for every splat: they are found on the first one.
-[ -f "$out/kept/transforms_photos.json" ] || run tools/locate_photos.py "$out/splat.ply" "$out/kept" "${kept[@]}"
-[ -f "$out/used/transforms_photos.json" ] || run tools/locate_photos.py "$out/splat.ply" "$out/used" "${used[@]}"
+# The same cameras for every splat: they are found on the first one. One camera filmed everything, so the zoom found
+# from the photos that are used also holds for the others.
+if [ ! -f "$out/used/transforms_photos.json" ]; then
+  run tools/locate_photos.py "$out/splat.ply" "$out/used" "${used[@]}" --same-zoom --max-error "$max_error" | tee "$out/placement.txt"
+fi
+fov="$(sed -n 's/.*--fov //p' "$out/placement.txt")"
+[ -f "$out/kept/transforms_photos.json" ] || run tools/locate_photos.py "$out/splat.ply" "$out/kept" "${kept[@]}" --fov "$fov" --max-error 0.05 |
+  tee -a "$out/placement.txt"
 
 splats=(splat="$out/splat.ply" anchorsplat="$out/anchorsplat.ply")
 sharpen() {  # NAME START [options]
   local target="$out/$1.ply" start="$out/$2.ply"; shift 2
-  [ -f "$target" ] || run tools/sharpen_face.py "$start" "$target" --original "$out/splat.ply" "$@"
+  [ -f "$target" ] || run tools/sharpen_face.py "$start" "$target" --original "$out/splat.ply" --fov "$fov" --max-error "$max_error" "$@"
   splats+=("$(basename "$target" .ply)=$target")
 }
 sharpen three splat --photos "${used[@]}"
