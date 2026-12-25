@@ -1,24 +1,28 @@
-"""Refit a splat to upscaled pictures of itself.
+"""Refit a splat to sharper pictures, without losing what the original one got right.
 
     python tools/refine_splat.py low.ply better.ply body_orbit=body_upscaled head_orbit=head_upscaled
+    python tools/refine_splat.py low.ply better.ply body_orbit --photos DATA/closeup --photo-count 3
 
-Each pair is a folder made by orbit_frames.py and a folder with the same frames, enlarged. Two aims
-are balanced: look like the enlarged frames, and, once reduced again, still match the original
-ones. The second keeps the colours, outline and overall shape from drifting.
+ORBIT is a folder made by orbit_frames.py. ORBIT=ENLARGED adds a folder with the same frames,
+enlarged. The result has to look like the enlarged frames and, once reduced again, still match the
+original ones. ORBIT alone only asks for the second. That keeps colours, outline and shape from
+drifting. --photos adds real close-ups with known or roughly known cameras.
 """
 import argparse
 from pathlib import Path
 
 import numpy as np
 import torch
-from fit_splat import Trainer, image_loss, scene_scale, shuffled
+from fit_splat import Trainer, image_loss, scene_scale
 from PIL import Image
 from splats import DEVICE, load_ply, load_views, save_ply
 
 
-def load_pair(orbit, enlarged):
+def load_pair(orbit, enlarged=None, size=1024):
     """The original frames, plus the enlarged ones as bytes to save memory."""
     views = load_views(orbit, "frames")
+    if enlarged is None:
+        return {**views, "high": None, "high_size": size, "high_K": enlarged_camera(views, size)}
     paths = sorted(Path(enlarged).glob("*.png"))
     if len(paths) != len(views["color"]):
         raise ValueError(f"{len(paths)} enlarged frames in {enlarged}, expected {len(views['color'])}")
@@ -26,9 +30,39 @@ def load_pair(orbit, enlarged):
     size = high.shape[1]
     if high.shape[2] != size or size % views["size"]:
         raise ValueError(f"{enlarged} has {high.shape[2]}x{size} frames; expected a multiple of {views['size']}")
+    return {**views, "high": high.to(DEVICE), "high_size": size, "high_K": enlarged_camera(views, size)}
+
+
+def enlarged_camera(views, size):
     K = views["K"] * (size / views["size"])
     K[2, 2] = 1
-    return {**views, "high": high.to(DEVICE), "high_size": size, "high_K": K}
+    return K
+
+
+def load_photos(folder, count=None):
+    """The first `count` pictures of a rendered set, e.g. DATA/closeup with DATA/transforms_closeup.json."""
+    folder = Path(folder)
+    views = load_views(folder.parent, folder.name)
+    count = count or len(views["color"])
+    return {**views, **{k: views[k][:count] for k in ("color", "alpha", "viewmats")}}
+
+
+class CameraCorrection(torch.nn.Module):
+    """A small learned rotation and shift for each photo, for cameras that are only roughly known."""
+
+    def __init__(self, viewmats, pivot):
+        super().__init__()
+        self.viewmats, self.pivot = viewmats, pivot  # turning around the subject, not the camera, is stabler
+        self.turn = torch.nn.Parameter(torch.zeros(len(viewmats), 3, device=DEVICE))
+        self.shift = torch.nn.Parameter(torch.zeros(len(viewmats), 3, device=DEVICE))
+
+    def forward(self, i):
+        x, y, z = self.turn[i]
+        zero = torch.zeros_like(x)
+        rotation = torch.linalg.matrix_exp(torch.stack([zero, -z, y, z, zero, -x, -y, x, zero]).reshape(3, 3))
+        change = torch.eye(4, device=DEVICE)
+        change = torch.cat([torch.cat([rotation, (self.pivot - rotation @ self.pivot + self.shift[i])[:, None]], 1), change[3:]])
+        return self.viewmats[i] @ change
 
 
 def reduce(image, factor):
@@ -36,25 +70,69 @@ def reduce(image, factor):
     return image.reshape(size, factor, size, factor, -1).mean(dim=(1, 3))
 
 
-def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual_weight=0.0, crop=256, log_every=1000):
+def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual_weight=0.0, crop=256, log_every=1000,
+           photos=None, photo_share=0.5, correct_cameras=False):
     torch.manual_seed(0)
     white = torch.ones(3, device=DEVICE)
     trainer = Trainer(splat, steps, scene_scale(pairs[0]["viewmats"]))
-    index = [(p, i) for p in pairs for i in range(len(p["high"]))]
-    for choice in shuffled(len(index), steps):
-        views, i = index[choice]
-        size = views["high_size"]
-        image, alpha = trainer.draw(views["viewmats"][i], views["high_K"], size, white)
-        target = views["high"][i].float() / 255
+    frames = [(p, i) for p in pairs for i in range(len(p["viewmats"]))]
+    cameras = optimizer = None
+    if photos and correct_cameras:
+        cameras = CameraCorrection(photos["viewmats"], looked_at(photos["viewmats"]))
+        optimizer = torch.optim.Adam(cameras.parameters(), lr=2e-4)
+
+    def sharpness_loss(image, target):
         loss = image_loss(image, target)
         if perceptual:
-            y, x = torch.randint(0, size - crop + 1, (2,)).tolist()
+            y, x = torch.randint(0, len(image) - crop + 1, (2,)).tolist()
             loss = loss + perceptual_weight * perceptual(image[y:y + crop, x:x + crop], target[y:y + crop, x:x + crop])
-        both = torch.cat([image - (1 - alpha) * white, alpha], dim=-1)
-        original = torch.cat([views["color"][i], views["alpha"][i]], dim=-1)
-        loss = loss + original_weight * (reduce(both, size // views["size"]) - original).abs().mean()
+        return loss
+
+    for _ in range(steps):
+        if photos and torch.rand(()).item() < photo_share:
+            i = torch.randint(len(photos["viewmats"]), ()).item()
+            viewmat = cameras(i) if cameras else photos["viewmats"][i]
+            image, _ = trainer.draw(viewmat, photos["K"], photos["size"], white)
+            loss = sharpness_loss(image, photos["color"][i] + 1 - photos["alpha"][i])
+        else:
+            views, i = frames[torch.randint(len(frames), ()).item()]
+            size = views["high_size"]
+            image, alpha = trainer.draw(views["viewmats"][i], views["high_K"], size, white)
+            loss = 0
+            if views["high"] is not None:
+                loss = sharpness_loss(image, views["high"][i].float() / 255)
+            both = torch.cat([image - (1 - alpha) * white, alpha], dim=-1)
+            original = torch.cat([views["color"][i], views["alpha"][i]], dim=-1)
+            loss = loss + original_weight * (reduce(both, size // views["size"]) - original).abs().mean()
         trainer.update(loss, log_every)
+        if optimizer:
+            optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+    if cameras:
+        print(f"Cameras corrected by up to {torch.rad2deg(cameras.turn.norm(dim=1).max()).item():.2f} degrees "
+              f"and {cameras.shift.norm(dim=1).max().item() * 100:.2f} cm")
     return trainer.splat
+
+
+def looked_at(viewmats):
+    """The point the cameras look at, or 1.7 m ahead when there is only one."""
+    c2w = torch.linalg.inv(viewmats)
+    origins, axes = c2w[:, :3, 3], c2w[:, :3, 2]
+    if len(viewmats) == 1:
+        return origins[0] + 1.7 * axes[0]
+    project = torch.eye(3, device=DEVICE)[None] - axes[:, :, None] * axes[:, None, :]
+    return torch.linalg.solve(project.sum(0), (project @ origins[:, :, None]).sum(0))[:, 0]
+
+
+def disturb(viewmats, degrees, centimetres, seed=0):
+    """Cameras moved by random errors of a given size, to imitate positions estimated from photos."""
+    generator = torch.Generator().manual_seed(seed)
+    moved = CameraCorrection(viewmats, looked_at(viewmats))
+    with torch.no_grad():
+        for parameter, size in ((moved.turn, np.radians(degrees)), (moved.shift, centimetres / 100)):
+            direction = torch.nn.functional.normalize(torch.randn(parameter.shape, generator=generator), dim=1)
+            parameter.copy_(direction.to(DEVICE) * size)
+        return torch.stack([moved(i) for i in range(len(viewmats))])
 
 
 def keep_changes_near(before, after, center, radius):
@@ -75,23 +153,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("input")
     parser.add_argument("output")
-    parser.add_argument("pairs", nargs="+", metavar="ORBIT=ENLARGED")
+    parser.add_argument("pairs", nargs="+", metavar="ORBIT[=ENLARGED]")
     parser.add_argument("--steps", type=int, default=6000)
     parser.add_argument("--original-weight", type=float, default=1.0)
     parser.add_argument("--perceptual-weight", type=float, default=0.1,
                         help="keeps detail that differs slightly between frames from averaging into blur; 0 turns it off")
     parser.add_argument("--only-near", type=float, nargs=4, metavar=("X", "Y", "Z", "RADIUS"),
                         help="keep the input splat unchanged outside this sphere, for close-ups")
+    parser.add_argument("--photos", help="set of real close-ups, e.g. DATA/closeup")
+    parser.add_argument("--photo-count", type=int, help="use only the first N")
+    parser.add_argument("--correct-cameras", action="store_true", help="fix small errors in the photos' cameras")
+    parser.add_argument("--camera-error", type=float, nargs=2, metavar=("DEGREES", "CM"),
+                        help="move the photos' cameras on purpose, to test how much that hurts")
     args = parser.parse_args()
     pairs = []
     for item in args.pairs:
         orbit, _, enlarged = item.partition("=")
-        if not enlarged:
-            parser.error(f"expected ORBIT=ENLARGED, got {item}")
-        pairs.append(load_pair(orbit, enlarged))
+        pairs.append(load_pair(orbit, enlarged or None))
+    photos = load_photos(args.photos, args.photo_count) if args.photos else None
+    if photos and args.camera_error:
+        photos["viewmats"] = disturb(photos["viewmats"], *args.camera_error)
     perceptual = perceptual_loss() if args.perceptual_weight else None
     before = load_ply(args.input)
-    splat = refine(before, pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight)
+    splat = refine(before, pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight,
+                   photos=photos, correct_cameras=args.correct_cameras)
     if args.only_near:
         splat = keep_changes_near(before, splat, args.only_near[:3], args.only_near[3])
     save_ply(args.output, splat)

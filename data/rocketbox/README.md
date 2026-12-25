@@ -14,5 +14,6 @@ python data/rocketbox/render.py work/rocketbox/Assets/Avatars/Adults/Male_Adult_
 | `train` | 120 full-body, all around | Fit the low-resolution splat (images reduced to 256 px) and a full-resolution one as the ceiling |
 | `test` | 20 full-body, between the training views | Measure overall quality |
 | `face` | 15 close-ups | Measure how well the face survives |
+| `closeup` | 8 other close-ups | Stand in for real photos of the face, to use when upscaling |
 
 The lighting is fixed and noise-free on purpose. It is not meant to look realistic. The character stays in his default pose.

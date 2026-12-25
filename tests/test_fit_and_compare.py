@@ -164,3 +164,48 @@ def test_changes_can_be_limited_to_a_sphere():
     near = (mixed["means"] - 0.3).norm(dim=1) < 0.1
     assert near.sum() == 1
     assert torch.allclose(mixed["sh0"][near], before["sh0"][(before["means"] - 0.3).norm(dim=1) < 0.1] + 1)
+
+
+@pytest.fixture
+def photo_scene(tmp_path):
+    """A blurred start, a small film of the truth, and three sharp photos of it."""
+    truth = small_splat()
+    orbit_frames.film(truth, tmp_path / "film", orbit_frames.orbit(np.zeros(3), 2.5, 8, 1, -20, 30), math.radians(30), 8)
+    photos = tmp_path / "data"
+    orbit_frames.film(truth, photos, orbit_frames.orbit(np.zeros(3), 2.5, 3, 1, 0, 20), math.radians(30), 32)
+    (photos / "transforms_closeup.json").write_text((photos / "transforms_frames.json").read_text())
+    return truth, refine_splat.load_pair(tmp_path / "film", size=32), refine_splat.load_photos(photos / "closeup")
+
+
+def test_photos_sharpen_the_splat(photo_scene):
+    truth, film, photos = photo_scene
+    start = {**truth, "scales": truth["scales"] + 0.6, "opacities": truth["opacities"] - 3}
+
+    def error(splat):
+        with torch.no_grad():
+            pictures = [splats.render(splat, v, photos["K"], 32, torch.ones(3))[0] for v in photos["viewmats"]]
+        return (torch.stack(pictures) - (photos["color"] + 1 - photos["alpha"])).abs().mean().item()
+
+    refined = refine_splat.refine(start, [film], steps=150, photos=photos)
+    assert error(refined) < 0.5 * error(start)
+
+
+def test_camera_errors_are_corrected(photo_scene):
+    truth, film, photos = photo_scene
+    right = photos["viewmats"]
+    wrong = refine_splat.disturb(right, 3, 2)
+    centers = [torch.linalg.inv(m)[:, :3, 3] for m in (right, wrong)]
+    assert 0.02 < (centers[0] - centers[1]).norm(dim=1).max() < 0.3
+    cameras = refine_splat.CameraCorrection(wrong, refine_splat.looked_at(wrong))
+    optimizer = torch.optim.Adam(cameras.parameters(), lr=2e-3)
+
+    def error():
+        pictures = [splats.render(truth, cameras(i), photos["K"], 32, torch.ones(3))[0] for i in range(3)]
+        return (torch.stack(pictures) - (photos["color"] + 1 - photos["alpha"])).abs().mean()
+
+    before = error().item()
+    for _ in range(60):
+        optimizer.zero_grad()
+        error().backward()
+        optimizer.step()
+    assert error().item() < 0.4 * before

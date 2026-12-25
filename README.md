@@ -6,6 +6,7 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | --- | --- | --- |
 | [AnchorSplat](methods/anchorsplat) | the splat alone | Works, published scores reproduced |
 | [Video upscaling](methods/video_upscale), the SuperGaussian recipe with SeedVR2 | the splat alone | Works: sharper face, weaker likeness |
+| [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Code ready, GPU run pending |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
 
@@ -39,7 +40,7 @@ This takes about 15 minutes after the installs, on an RTX A5000.
 | `tools/turntable.py` | Side-by-side turntable video |
 | `tools/adjust_splat.py` | Fill gaps or remove faint Gaussians, without AI |
 | `tools/orbit_frames.py` | Film a splat from circling cameras |
-| `tools/refine_splat.py` | Refit a splat to enlarged frames of itself |
+| `tools/refine_splat.py` | Refit a splat to enlarged frames of itself, or to real close-ups |
 | `tools/likeness.py` | Score how much a person still looks like themselves |
 
 ## Tests

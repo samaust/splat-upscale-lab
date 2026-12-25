@@ -4,7 +4,8 @@ Produces, in OUT_DIR:
   train/  full-body views used to fit a splat
   test/   full-body views never used for fitting
   face/   face close-ups never used for fitting
-  transforms_{train,test,face}.json   cameras in the NeRF/Blender convention
+  closeup/  other face close-ups, standing in for real photos; the first 1, 3 or 8 are meant to be used
+  transforms_{train,test,face,closeup}.json   cameras in the NeRF/Blender convention
 All images are RGBA with a transparent background. Needs `pip install bpy numpy`.
 
 Lighting is a fixed soft gradient computed from the surface direction. It has no noise and does not
@@ -21,6 +22,7 @@ from mathutils import Vector
 
 BODY_FOV = math.radians(30)
 FACE_FOV = math.radians(12)
+SETS = ["train", "test", "face", "closeup"]
 
 
 def load_character(folder):
@@ -138,6 +140,20 @@ def face_directions():
     )
 
 
+def closeup_directions():
+    """Like photos someone might take: front first, then both sides, then profiles and other heights.
+
+    None of them is a `face` view. The nearest is 12 degrees away.
+    """
+    angles = [(10, -2), (-45, 5), (45, 12), (-85, 5), (85, 5), (-15, 32), (15, -22), (-40, 30)]
+    return np.array(
+        [
+            (math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e))
+            for a, e in ((math.radians(a), math.radians(e)) for a, e in angles)
+        ]
+    )
+
+
 def render_set(scene, camera, out, name, directions, target, distance, fov, size):
     camera.data.angle = fov
     camera.data.clip_start = 0.01
@@ -165,7 +181,7 @@ def main():
                         help="CPU threads; set it in a container that shows more cores than it grants")
     parser.add_argument("--train", type=int, default=120)
     parser.add_argument("--test", type=int, default=20)
-    parser.add_argument("--sets", nargs="+", default=["train", "test", "face"], choices=["train", "test", "face"])
+    parser.add_argument("--sets", nargs="+", default=SETS, choices=SETS)
     args = parser.parse_args()
 
     out = Path(args.out_dir).resolve()
@@ -181,6 +197,7 @@ def main():
         "train": (spiral(args.train, -35, 65), center, body_distance, BODY_FOV),
         "test": (spiral(args.test, -25, 55, phase=1.0), center, body_distance, BODY_FOV),
         "face": (face_directions(), face_center, 1.7, FACE_FOV),
+        "closeup": (closeup_directions(), face_center, 1.7, FACE_FOV),
     }
     for name in args.sets:
         directions, target, distance, fov = views[name]

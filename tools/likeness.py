@@ -2,7 +2,7 @@
 
     python tools/likeness.py DATA [--other OTHER_DATA] NAME=PLY ...
 
-Each splat is drawn from the front face cameras of the test set and compared with the true render:
+Each splat is drawn from the face cameras of the test set and compared with the true render:
 1 is identical, and a different person usually scores well under 0.5. --other adds a different
 character's true renders as a yardstick. The model is FaceNet (facenet-pytorch, MIT license),
 trained on photos of real people, so use the score to compare splats, not as proof of identity.
@@ -12,8 +12,9 @@ import argparse
 import torch
 from splats import DEVICE, load_ply, load_views, render
 
-# The 15 face views are five angles from -60 to 60 degrees, at three heights. Keep -30, 0 and 30.
-FRONT = [i for i in range(15) if i % 5 in (1, 2, 3)]
+# The 15 face views are five angles from -60 to 60 degrees, at three heights.
+ANGLES = {"front": (2,), "30 degrees": (1, 3), "60 degrees": (0, 4)}
+VIEWS = {name: [i for i in range(15) if i % 5 in columns] for name, columns in ANGLES.items()}
 
 
 def embed(model, pictures):
@@ -27,7 +28,7 @@ def embed(model, pictures):
 
 def true_pictures(data):
     views = load_views(data, "face")
-    return views, torch.stack([views["color"][i] + 1 - views["alpha"][i] for i in FRONT])
+    return views, views["color"] + 1 - views["alpha"]
 
 
 @torch.no_grad()
@@ -49,11 +50,15 @@ def main():
     for item in args.splats:
         name, _, path = item.partition("=")
         splat = load_ply(path)
-        pictures = [render(splat, views["viewmats"][i], views["K"], views["size"], white)[0] for i in FRONT]
+        pictures = [render(splat, views["viewmats"][i], views["K"], views["size"], white)[0] for i in range(15)]
         rows.append((name, embed(model, torch.stack(pictures))))
-    print("| Splat | Likeness |\n| --- | ---: |")
+    print("| Splat | Likeness | " + " | ".join(VIEWS) + " |\n| --- |" + " ---: |" * (len(VIEWS) + 1))
     for name, embedding in rows:
-        print(f"| {name} | {torch.nn.functional.cosine_similarity(reference, embedding).mean().item():.3f} |")
+        score = torch.nn.functional.cosine_similarity(reference, embedding)
+        # The overall score leaves out 60 degrees, where face recognition is less reliable.
+        overall = score[VIEWS["front"] + VIEWS["30 degrees"]].mean()
+        cells = [f"{score[views].mean().item():.3f}" for views in VIEWS.values()]
+        print(f"| {name} | {overall.item():.3f} | " + " | ".join(cells) + " |")
 
 
 if __name__ == "__main__":
