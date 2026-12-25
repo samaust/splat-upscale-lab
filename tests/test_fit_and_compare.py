@@ -20,6 +20,7 @@ import enlarge_frames  # noqa: E402
 import fit_splat  # noqa: E402
 import orbit_frames  # noqa: E402
 import refine_splat  # noqa: E402
+import side_views  # noqa: E402
 import splats  # noqa: E402
 
 
@@ -217,3 +218,47 @@ def test_shape_can_be_frozen(photo_scene):
     refined = refine_splat.refine(start, [film], steps=40, photos=photos, shape_rate=0)
     assert torch.allclose(refined["means"], start["means"]) and torch.allclose(refined["scales"], start["scales"])
     assert (refined["sh0"] - truth["sh0"]).abs().mean() < 0.95 * truth["sh0"].abs().mean()
+
+
+def test_side_cameras_circle_the_same_point():
+    front = orbit_frames.orbit(np.array([0.0, 0, 1.6]), 1.7, 1, 1, 10, 10)[0]
+    assert np.allclose(side_views.turned(front, 0, 0, 1.7), front)
+    side = side_views.turned(front, 90, -10, 1.7)
+    assert np.allclose(side[:3, 3], [1.7, 0, 1.6])  # level, on the +X side
+    assert np.allclose(side[:3, 3] - 1.7 * side[:3, 2], [0, 0, 1.6])
+    assert np.isclose(np.linalg.det(side[:3, :3]), 1)
+
+
+def test_sharpened_views_are_put_back_and_the_most_faithful_is_kept(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    import pick_views
+
+    truth, size, fov = small_splat(), 128, math.radians(30)
+    front = orbit_frames.orbit(np.zeros(3), 2.5, 1, 1, 0, 0)[0]
+    side = side_views.turned(front, 35, 10, 2.5)
+    orbit_frames.film(truth, tmp_path / "data", [front, side], fov, size)
+    (tmp_path / "data/transforms_closeup.json").write_text((tmp_path / "data/transforms_frames.json").read_text())
+    orbit_frames.film(truth, tmp_path / "views", [side], fov, size)
+    sharp = pick_views.read(tmp_path / "data/frames/0001.png")
+    (tmp_path / "tries").mkdir()
+
+    def save(picture, name, folder="tries"):
+        Image.fromarray((picture * 255).round().astype(np.uint8)).save(tmp_path / folder / name)
+
+    save(cv2.GaussianBlur(sharp, (0, 0), 1.5), "0000.png", "views/frames")
+
+    moved = cv2.warpAffine(sharp, np.float32([[1.03, 0, 2], [0, 1.03, -4]]), (size, size), borderValue=(1, 1, 1))
+    save(moved * 0.95, "0000_0.png")
+    save(np.ones_like(sharp) * 0.5, "0000_1.png")  # nothing to recognise in it
+
+    def closeness(a, b):
+        return -np.abs(a - (sharp if len(np.unique(a)) > 9 else b)).mean()
+
+    rows = pick_views.pick(tmp_path / "views", tmp_path / "tries", tmp_path / "data/closeup", tmp_path / "out", closeness)
+    assert [r["try"] for r in rows if r.get("chosen")] == ["0"]
+    assert rows[1]["shift"] == float("inf")
+    photos = refine_splat.load_photos(tmp_path / "out/photos")
+    assert photos["color"].shape == (2, size, size, 3)
+    result = photos["color"][1].numpy()
+    assert np.abs(result - sharp).mean() < 0.35 * np.abs(moved * 0.95 - sharp).mean()
+    assert "| 1 | 0 |" in pick_views.table(rows)
