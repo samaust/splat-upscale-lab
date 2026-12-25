@@ -13,11 +13,15 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 
 Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
 
+And on a real person, from a video: [results](experiments/results/real_person.md).
+
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 
 ## Test data
 
 [Rocketbox](data/rocketbox): a computer-generated person rendered from known cameras, so results can be measured against the truth.
+
+A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest.
 
 ## Sharpen a face
 
@@ -28,6 +32,10 @@ source work/tools-venv/bin/activate
 
 # Three real photos, front and both sides: the best result
 python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg right.jpg
+
+# Frames of a video: more than three help
+python tools/pick_frames.py video.mp4 frames --turns 0 -40 40 -13 13 -26 26 -50 50
+python tools/sharpen_face.py input.ply output.ply --photos frames/*.png --same-zoom --max-error 0.05
 
 # One real photo: AI makes the side views (run methods/side_views/setup.sh first)
 python tools/sharpen_face.py input.ply output.ply --photos front.jpg
@@ -42,6 +50,7 @@ python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg --
 | `--fov DEGREES` | Width of view of the photos, if it is not in their EXIF data. Otherwise it is estimated |
 | `--ignore-exif` | For photos that were cropped after they were taken |
 | `--same-zoom` | For photos from one camera at one zoom, like frames of a video. One zoom for all is much more certain |
+| `--max-error 0.02` | Refuse photos that match the splat worse than this part of the face's height |
 | `--side-views real`, `ai` or `auto` | Only the photos, or AI views as well. `auto` uses AI when there is one photo |
 | `--turn DEGREES TILT` | An AI view to add, measured from the first photo. Repeat for more |
 | `--tries 4` | More tries per AI view, about 2.5 minutes each |
@@ -76,6 +85,9 @@ This takes about 15 minutes after the installs, on an RTX A5000.
 | `tools/orbit_frames.py` | Film a splat from circling cameras |
 | `tools/sharpen_face.py` | Sharpen a face from real photos, or from one photo and AI side views |
 | `tools/locate_photos.py` | Work out where photos of a person were taken from, relative to a splat |
+| `tools/pick_frames.py` | Take photos of a turning person out of a video |
+| `tools/turn_splat.py` | Turn a splat so that Z is up, and give it a real size |
+| `tools/score_photos.py` | Compare splats of a real person with photos that were kept out |
 | `tools/refine_splat.py` | Refit a splat to enlarged frames of itself, or to real close-ups |
 | `tools/side_views.py` | Draw a splat from beside a photo's camera |
 | `tools/pick_views.py` | Clean up AI-sharpened views and keep the most faithful ones |

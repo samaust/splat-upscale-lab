@@ -11,6 +11,8 @@ experiments/real_person.sh video.mp4 some_name     # video to sharpened splat, w
 
 The splat comes out with Y up and no real size. `tools/turn_splat.py --up y --face-height 0.19` fixes both.
 
+On an A40, the orbit takes 5 minutes and the splat 5 more. Results: [real person](../../experiments/results/real_person.md).
+
 ## Licences
 
 Nothing of these is copied here; `setup.sh` downloads them.
