@@ -14,6 +14,7 @@ pytest.importorskip("gsplat")
 from PIL import Image  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import adjust_splat  # noqa: E402
 import compare_splats  # noqa: E402
 import fit_splat  # noqa: E402
 import splats  # noqa: E402
@@ -83,6 +84,19 @@ def test_ply_round_trip(tmp_path):
     again = splats.load_ply(tmp_path / "a.ply")
     for key, value in splat.items():
         assert torch.allclose(again[key], value), key
+
+
+def test_fill_gaps_adds_the_renderer_blur(data):
+    views = splats.load_views(data, "train", 24)
+    splat = {"means": torch.zeros(4, 3), "scales": torch.full((4, 3), -20.0)}
+    pixel = 2.6 * 2 * math.tan(math.radians(15)) / 24
+    widened = adjust_splat.fill_gaps(splat, views)["scales"].exp()
+    assert torch.allclose(widened, torch.full((4, 3), math.sqrt(0.3) * pixel), rtol=1e-3)
+
+
+def test_remove_faint():
+    splat = {"opacities": torch.tensor([0.01, 0.5]).logit(), "means": torch.tensor([[0.0] * 3, [1.0] * 3])}
+    assert adjust_splat.remove_faint(splat, 0.05)["means"].tolist() == [[1.0] * 3]
 
 
 def test_fit_then_compare(data, tmp_path):

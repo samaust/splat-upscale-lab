@@ -32,8 +32,15 @@ for variant in 1x 20x; do
   [ -f "$out/anchorsplat_$variant.ply" ] ||
     "$root/methods/anchorsplat/upscale.sh" "$out/low.ply" "$out/anchorsplat_$variant.ply" "$variant"
 done
+# Two things to compare with: a fix that needs no AI, and the 20x result without its invisible part.
+[ -f "$out/low_filled.ply" ] ||
+  "$python" "$root/tools/adjust_splat.py" "$out/low.ply" "$out/low_filled.ply" --fill-gaps "$data" --size 256
+[ -f "$out/anchorsplat_20x_pruned.ply" ] ||
+  "$python" "$root/tools/adjust_splat.py" "$out/anchorsplat_20x.ply" "$out/anchorsplat_20x_pruned.ply" --min-opacity 0.05
 "$python" "$root/tools/compare_splats.py" "$data" "$out/comparison" \
   low="$out/low.ply" \
+  low_filled="$out/low_filled.ply" \
   anchorsplat_1x="$out/anchorsplat_1x.ply" \
   anchorsplat_20x="$out/anchorsplat_20x.ply" \
+  20x_pruned="$out/anchorsplat_20x_pruned.ply" \
   ceiling="$out/ceiling.ply"
