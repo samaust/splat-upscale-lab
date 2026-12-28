@@ -5,7 +5,8 @@
 # Needs methods/orbit_splat/setup.sh, methods/anchorsplat/setup.sh and, for one photo, methods/side_views/setup.sh.
 #
 # Photos 0 to 2 (front and both sides) are used, and 8 to 12 as well for the version with eight photos.
-# Photos 3 to 7, from other moments, are only for scoring. VERSIONS="eight_upscaled" makes only some versions.
+# Photos 3 to 7, from other moments, are only for scoring. VERSIONS="eight_upscaled" makes only some versions, and
+# VERSIONS=none only the splat from the orbit, without AnchorSplat.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/methods/orbit_splat/config.sh"
@@ -33,7 +34,6 @@ if [ ! -f "$out/fit/gaussians.ply" ]; then
   (cd "$SRC_DIR" && PATH="$fit:$PATH" python orbit/fit_splat.py --orbit "$out/orbit/frames" --photo "$out/orbit/photo.png" --output "$out/fit")
 fi
 [ -f "$out/splat.ply" ] || run tools/turn_splat.py "$out/fit/gaussians.ply" "$out/splat.ply" --up y --face-height 0.19
-[ -f "$out/anchorsplat.ply" ] || methods/anchorsplat/upscale.sh "$out/splat.ply" "$out/anchorsplat.ply" 20x
 
 # The same cameras for every splat: they are found on the first one. One camera filmed everything, so the zoom found
 # from the photos that are used also holds for the others.
@@ -44,8 +44,12 @@ fov="$(sed -n 's/.*--fov //p' "$out/placement.txt")"
 [ -f "$out/kept/transforms_photos.json" ] || run tools/locate_photos.py "$out/splat.ply" "$out/kept" "${kept[@]}" --fov "$fov" --max-error 0.05 |
   tee -a "$out/placement.txt"
 
-splats=(splat="$out/splat.ply" anchorsplat="$out/anchorsplat.ply")
+splats=(splat="$out/splat.ply")
 versions="${VERSIONS:-three three_upscaled three_corrected eight_upscaled one_upscaled}"
+if [[ "$versions" == *_* ]]; then
+  [ -f "$out/anchorsplat.ply" ] || methods/anchorsplat/upscale.sh "$out/splat.ply" "$out/anchorsplat.ply" 20x
+  splats+=(anchorsplat="$out/anchorsplat.ply")
+fi
 sharpen() {  # NAME START [options]
   [[ " $versions " == *" $1 "* ]] || return 0
   local target="$out/$1.ply" start="$out/$2.ply"; shift 2

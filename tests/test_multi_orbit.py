@@ -167,6 +167,10 @@ def test_a_splat_is_aligned_with_pictures():
     a = splats.render(moved, views["viewmats"][1], views["K"], 64, torch.zeros(3))[0]
     b = splats.render(wrong, align_splat.through(change, views["viewmats"][1]), views["K"], 64, torch.zeros(3))[0]
     assert (a - b).abs().max() < 1e-3
+    # Other colours are found and undone.
+    tinted = {**truth, "sh0": truth["sh0"] * 0.8 + 0.2, "shN": truth["shN"] * 0.8}
+    same, gain, _ = align_splat.match_colours(tinted, views)
+    assert (gain - 1.25).abs().max() < 0.02 and (same["sh0"] - truth["sh0"]).abs().max() < 0.05
 
 
 def test_a_clip_is_followed_without_colmap(tmp_path):
@@ -219,10 +223,10 @@ def test_the_four_sides_are_found_in_a_video():
     found = turned_pictures.nearest(ways)
     assert [i for i, _ in found] == [0, 14, 9, 5] and max(off for _, off in found) <= 9.5
     # Cut off at the lower edge of a picture of 1000 lines: the cut ends there too.
-    width, height, top = turned_pictures.window([(400, 200, 700, 1000)] * 4, [500, 550, 560, 600], 1000)
+    width, height, top = turned_pictures.window([(400, 200, 700, 1000)] * 4, [500, 550, 560, 600], 1000, at_edge=True)
     assert abs(width / height - 0.75) < 0.01 and abs(top + height - 1000) <= 1 and width >= 400
-    _, height, top = turned_pictures.window([(400, 200, 700, 900)] * 4, [550] * 4, 1000)
-    assert abs(top + height / 2 - 550) <= 1
+    _, height, top = turned_pictures.window([(400, 200, 700, 1000)] * 4, [550] * 4, 1000)
+    assert abs(top + height / 2 - 600) <= 1 and top + height > 1000  # stands free
 
 
 def test_the_views_for_scoring_are_not_the_given_ones():
