@@ -202,7 +202,7 @@ def main(argv=None):
         close = (middle.cpu().numpy() if hasattr(middle, "cpu") else np.asarray(middle), 1.1 * float(face))
         sides = [("above", framing(splat), 25, 85), ("above_head", close, 25, 85)]
         if args.sharp_below < -25:
-            sides.append(("below", framing(splat), args.sharp_below, -25))
+            sides += [("below", framing(splat), args.sharp_below, -25), ("below_head", close, args.sharp_below, -25)]
         for name, (center, size), low, high in sides:
             folder = out.with_name(f"{out.stem}_{name}")
             record(splat, folder, orbit(center, size / math.sin(math.radians(15)) * 1.02, 60, 3, low, high), math.radians(30), 768)
