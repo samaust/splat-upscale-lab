@@ -228,3 +228,14 @@ def test_the_views_for_scoring_are_not_the_given_ones():
     exec(text[text.index("CHECK = {"):text.index("FILL =")], names)
     for name, places in names["CHECK"].items():
         assert min(clip_paths.apart(place, (turn, 0)) for place in places for turn in clip_paths.STARTS) > 20, name
+
+
+def test_a_dark_background_does_not_shine_through():
+    xs = np.arange(60, dtype=np.float32)
+    share = np.clip((xs - 27) / 6, 0, 1)[None].repeat(40, 0)  # a soft edge, 6 pixels wide
+    picture = (share[..., None] * [200, 120, 90] + (1 - share[..., None]) * [20, 22, 20]).round().astype(np.uint8)
+    mask = (share * 255).round().astype(np.uint8)
+    alone = find_cameras.without_background(picture, mask)
+    seen = share > 0.15
+    assert np.abs(alone[seen].astype(int) - [200, 120, 90]).max() <= 8
+    assert picture[seen].astype(int).min(0)[0] < 60 and (alone[share == 1] == picture[share == 1]).all()

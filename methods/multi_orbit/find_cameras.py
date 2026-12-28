@@ -29,6 +29,20 @@ START_ANGLES = (8.0, 6.0, 4.0)  # degrees between the first two frames, at each 
 GREY = 128
 
 
+def without_background(picture, mask, reach=12):
+    """The colours of the person alone. At a soft edge, a dark background would shine through as a dark rim."""
+    share = mask.astype(np.float32) / 255
+    empty = (share < 0.02).astype(np.float32)
+    # The background around each place, from the pixels nearby that show nothing else.
+    size = (2 * reach + 1, 2 * reach + 1)
+    amount = cv2.blur(empty, size)[..., None]
+    around = cv2.blur(picture.astype(np.float32) * empty[..., None], size) / np.maximum(amount, 1e-6)
+    share = share[..., None]
+    alone = (picture - (1 - share) * around) / np.maximum(share, 0.05)
+    edge = (share > 0.02) & (share < 0.98) & (amount > 1e-3)
+    return np.where(edge, alone, picture).clip(0, 255).round().astype(np.uint8)
+
+
 def read_frames(folder, only=None):
     """The rows of frames.json, with the picture on grey and the outline of the person."""
     rows = json.loads((Path(folder) / "frames.json").read_text())["frames"]
@@ -43,10 +57,10 @@ def read_frames(folder, only=None):
             share = picture[..., 3:].astype(np.float32) / 255
             row["picture"] = (picture[..., :3] * share + GREY * (1 - share)).round().astype(np.uint8)
         else:
-            row["picture"] = picture
             row["mask"] = cv2.imread(str(Path(folder) / "masks" / f"{path.stem}.png"), cv2.IMREAD_GRAYSCALE)
             if row["mask"] is None:
                 raise SystemExit(f"{path} has no outline, run cut_out.py first")
+            row["picture"] = without_background(picture, row["mask"])
     return rows
 
 
