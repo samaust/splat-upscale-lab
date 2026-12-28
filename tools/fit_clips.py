@@ -203,6 +203,7 @@ def main(argv=None):
     parser.add_argument("--steady", type=float, default=0, help="learning rate for small corrections of each camera, e.g. 1e-4")
     parser.add_argument("--steps", type=int, default=15_000)
     parser.add_argument("--points", type=int, default=30_000)
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--harmonics", type=int, default=1, help="degree of the view-dependent colours")
     args = parser.parse_args(argv)
     clips = [f.get("clip", "orbit") for f in json.loads((Path(args.data) / f"transforms_{args.set}.json").read_text())["frames"]]
@@ -214,7 +215,7 @@ def main(argv=None):
     kept = rows[args.keep // 2::args.keep] if args.keep else []
     splat, corrections = fit(views, clips, args.steps, args.points, args.correct, args.harmonics,
                              used=[i for i in rows if i not in set(kept)],
-                             first_share=args.orbit_share, steady=args.steady)
+                             first_share=args.orbit_share, steady=args.steady, seed=args.seed)
     save_ply(args.output, splat)
     text = report([clips[i] for i in rows], predict(splat, corrections, views, clips, kept), corrections, splat["means"])
     Path(args.output).with_suffix(".md").write_text(text)
