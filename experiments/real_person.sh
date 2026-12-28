@@ -26,14 +26,9 @@ if [ ! -f "$out/fit/gaussians.ply" ]; then
   frame="$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[0]['frame'])" "$shots/frames.json")"
   (cd "$SRC_DIR" && PATH="$fit:$PATH" python orbit/first_frame.py --input "$video" --start_frame "$frame" --lora pablodawson --output "$out/orbit")
   if [ ! -f "$out/orbit/frames/072.png" ]; then
-    (cd "$COMFYUI" && exec "$WORK_DIR/comfy-venv/bin/python" main.py --port "$PORT" --disable-api-nodes --disable-all-custom-nodes) \
-      > "$out/comfyui.log" 2>&1 &
-    server=$!
-    trap 'kill $server 2>/dev/null || true' EXIT
-    for _ in $(seq 120); do curl -s "localhost:$PORT/system_stats" > /dev/null && break; sleep 2; done
-    python3 methods/orbit_splat/make_orbit.py "$out/orbit/orbit.png" "$out/orbit/pablodawson.txt" "$out/orbit/frames" \
+    methods/orbit_splat/with_comfyui.sh "$out/comfyui.log" python3 methods/orbit_splat/make_orbit.py \
+      "$out/orbit/orbit.png" "$out/orbit/pablodawson.txt" "$out/orbit/frames" \
       --comfyui "$COMFYUI" --server "http://127.0.0.1:$PORT" --seed "${SEED:-0}"
-    kill $server; wait $server 2>/dev/null || true
   fi
   (cd "$SRC_DIR" && PATH="$fit:$PATH" python orbit/fit_splat.py --orbit "$out/orbit/frames" --photo "$out/orbit/photo.png" --output "$out/fit")
 fi

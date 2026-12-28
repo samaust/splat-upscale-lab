@@ -9,12 +9,15 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Works best with photos: sharp and faithful from 3, but can damage the back of the head |
 | [AI-sharpened side views](methods/side_views): replaces missing close-ups | the splat and 1 photo | Works: clean from every side, slightly younger face |
 | [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
+| [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Works: complete from above and below, but the face stays soft |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
 
 Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
 
 On a real person: [sharpened with a few frames of a video](experiments/results/real_person.md), and [fitted to the whole video](experiments/results/turning_video.md), which is the best result so far. [How many camera heights a head needs](experiments/results/camera_heights.md): one is not enough for the view from above. [A rising camera](experiments/results/rising_camera.md) solves that, so far on a made-up video.
+
+From four pictures and AI clips: [one orbit and four clips over and under](experiments/results/rocketbox_orbits.md).
 
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 

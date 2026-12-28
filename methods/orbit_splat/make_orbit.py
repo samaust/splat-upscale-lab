@@ -7,21 +7,17 @@ running. The nodes and settings are those of orbit_pablodawson.json in the same 
 first and the last frame, 73 frames, 28 steps. The frames are saved as PNG, without video compression.
 """
 import argparse
-import json
 import shutil
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
+
+from comfy import SERVER, give_picture, node, run
 
 LORA_PROMPT_START = "One frozen instant"
 
 
 def workflow(picture, prompt, seed=0, size=768, frames=73, steps=28, name="orbit"):
     """The nodes, in the format of ComfyUI's /prompt address."""
-    def node(kind, **inputs):
-        return {"class_type": kind, "inputs": inputs}
-
     return {
         "picture": node("LoadImage", image=picture),
         "model": node("UNETLoader", unet_name="minimax_h3_fl2va_pruned_int8_convrot.safetensors", weight_dtype="default"),
@@ -50,16 +46,6 @@ def read_prompt(path):
     return " ".join(text[text.index(LORA_PROMPT_START):].split())
 
 
-def ask(server, address, data=None):
-    body = None if data is None else json.dumps(data).encode()
-    request = urllib.request.Request(server + address, body, {"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(request, timeout=60) as answer:
-            return json.load(answer)
-    except urllib.error.HTTPError as problem:
-        raise SystemExit(f"ComfyUI refused: {problem.read().decode()[:3000]}")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("picture")
@@ -67,25 +53,16 @@ def main():
     parser.add_argument("out_dir")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--comfyui", required=True, help="folder of ComfyUI")
-    parser.add_argument("--server", default="http://127.0.0.1:8199")
+    parser.add_argument("--server", default=SERVER)
     args = parser.parse_args()
 
-    comfyui, out = Path(args.comfyui), Path(args.out_dir)
-    (comfyui / "input").mkdir(exist_ok=True)
-    name = f"orbit_{int(time.time())}_{args.seed}"
-    shutil.copy(args.picture, comfyui / "input" / f"{name}.png")
-    start = time.time()
-    number = ask(args.server, "/prompt", {"prompt": workflow(f"{name}.png", read_prompt(args.prompt), args.seed, name=name)})
-    while not (done := ask(args.server, f"/history/{number['prompt_id']}")):
-        time.sleep(3)
-    result = done[number["prompt_id"]]
-    if result["status"]["status_str"] != "success":
-        raise SystemExit(json.dumps(result["status"])[:3000])
+    out, name = Path(args.out_dir), f"orbit_{int(time.time())}_{args.seed}"
+    picture = give_picture(args.comfyui, args.picture, f"{name}.png")
+    pictures, seconds = run(args.comfyui, workflow(picture, read_prompt(args.prompt), args.seed, name=name), args.server)
     out.mkdir(parents=True, exist_ok=True)
-    pictures = result["outputs"]["save"]["images"]
     for i, picture in enumerate(pictures):
-        shutil.copy(comfyui / "output" / picture["subfolder"] / picture["filename"], out / f"{i:03d}.png")
-    print(f"{len(pictures)} frames in {out}, {time.time() - start:.0f} s")
+        shutil.copy(picture, out / f"{i:03d}.png")
+    print(f"{len(pictures)} frames in {out}, {seconds:.0f} s")
 
 
 if __name__ == "__main__":
