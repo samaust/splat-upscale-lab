@@ -1,6 +1,6 @@
 """Turn, shift and scale a splat until it looks like pictures with known cameras.
 
-    python tools/align_splat.py IN.ply DATA OUT.ply [--set references]
+    python tools/align_splat.py IN.ply DATA OUT.ply [--set references] [--colours]
 
 The splat must be upright and look along -Y already, as find_cameras.py makes it, but its size and place may be off.
 """
@@ -76,6 +76,23 @@ def apply(splat, change):
     return {**out, "means": out["means"] + torch.tensor(change[3:6], dtype=torch.float32, device=out["means"].device)}
 
 
+@torch.no_grad()
+def match_colours(splat, views):
+    """The splat with the brightness and contrast of red, green and blue that the pictures have, and both factors."""
+    ours, theirs = [], []
+    for viewmat, K, color, alpha in zip(views["viewmats"], views["Ks"], views["color"], views["alpha"]):
+        picture, solid, _ = render(splat, viewmat, K, views["size"], torch.zeros(3, device=DEVICE))
+        both = (solid[..., 0] > 0.98) & (alpha[..., 0] > 0.98)
+        ours.append(picture[both])
+        theirs.append(color[both])
+    ours, theirs = torch.cat(ours), torch.cat(theirs)
+    gain = theirs.std(0) / ours.std(0)
+    offset = theirs.mean(0) - gain * ours.mean(0)
+    # colour = 0.5 + C0 * sh0 + the rest
+    plain = gain * splat["sh0"] + (0.5 * gain + offset - 0.5) / 0.28209479177387814
+    return {**splat, "sh0": plain, "shN": splat["shN"] * gain}, gain, offset
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("input")
@@ -83,12 +100,17 @@ def main(argv=None):
     parser.add_argument("output")
     parser.add_argument("--set", default="references")
     parser.add_argument("--size", type=int, default=512, help="compare pictures of this many pixels")
+    parser.add_argument("--colours", action="store_true", help="also give it the colours of the pictures")
     args = parser.parse_args(argv)
-    splat = load_ply(args.input)
-    change, error = find_change(splat, load_views(args.data, args.set, args.size))
+    splat, views = load_ply(args.input), load_views(args.data, args.set, args.size)
+    change, error = find_change(splat, views)
     print(f"Turned {np.degrees(np.linalg.norm(change[:3])):.1f} degrees, shifted {np.round(100 * change[3:6], 1).tolist()} cm, "
           f"scaled by {np.exp(change[6]):.3f}, mismatch {error:.3f}")
-    save_ply(args.output, apply(splat, change))
+    splat = apply(splat, change)
+    if args.colours:
+        splat, gain, offset = match_colours(splat, views)
+        print(f"Red, green and blue times {[round(v, 3) for v in gain.tolist()]}, plus {[round(v, 3) for v in offset.tolist()]}")
+    save_ply(args.output, splat)
 
 
 if __name__ == "__main__":

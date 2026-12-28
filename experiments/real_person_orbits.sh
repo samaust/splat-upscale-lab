@@ -39,8 +39,8 @@ if [ ! -f "$views/all_clips" ]; then
 fi
 [ -f "$out/clips_raw.ply" ] || run tools/fit_clips.py "$views" "$out/clips_raw.ply"
 # Onto the four real frames, so that the cameras and movements that were found before also hold for this splat.
-[ -f "$out/clips.ply" ] || run tools/align_splat.py "$out/clips_raw.ply" "$work/four" "$out/clips.ply" | tee "$out/clips_aligned.txt"
-[ -f "$out/clips_video.ply" ] || run tools/fit_video.py "$out/clips.ply" "$work/turn" "$work/camera.json" "$out/clips_video.ply"
+[ -f "$out/clips.ply" ] || run tools/align_splat.py "$out/clips_raw.ply" "$work/four" "$out/clips.ply" --colours | tee "$out/clips_aligned.txt"
+[ -f "$out/clips_video.ply" ] || run tools/fit_video.py "$out/clips.ply" "$work/turn" "$work/camera.json" "$out/clips_video.ply" --sharp-start
 
 # Each pair of splats is scored with its own movements, on the same frames that no fit has used.
 {

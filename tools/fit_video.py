@@ -16,6 +16,9 @@ from the height of the face to above the head. It must keep its zoom. This shows
   3. The splat and all positions together, until the splat looks like every frame. Step 2 is repeated a few times
      on the way, because a better splat gives better positions, and the other way around.
 
+A START that is sharp all around, e.g. from experiments/real_person_orbits.sh, needs --sharp-start. Then what is seen
+from more than 25 degrees above, where the video does not decide, is held to sharp pictures of START, also of the head.
+
 Frames marked as kept are not used. The motion is saved beside the output, for score_video.py.
 """
 import argparse
@@ -71,7 +74,7 @@ def find_ways(splat, person, small, middle, pictures, log=print):
     return ways, poses
 
 
-def train(splat, person, ways, poses, views, pictures, steps, place=None, place_at=(0.1, 0.25, 0.45), film=None,
+def train(splat, person, ways, poses, views, pictures, steps, place=None, place_at=(0.1, 0.25, 0.45), films=(),
           film_share=0.15, head_share=0.6, perceptual=None, perceptual_weight=0.1, crop=256, pose_rate=3e-4, max_gaussians=600_000, log_every=1000, seed=0):
     """`views` holds, for the whole person and for the head, a list with a View for each frame.
 
@@ -96,8 +99,9 @@ def train(splat, person, ways, poses, views, pictures, steps, place=None, place_
             for parameter, better in zip(motion, poses):
                 parameter.data.copy_(better)
                 optimizer.state.pop(parameter, None)
-        if film is not None and torch.rand(()).item() < film_share:
+        if films and torch.rand(()).item() < film_share:
             # What the video does not show must stay as it was.
+            film = films[torch.randint(len(films), ()).item()]
             i = torch.randint(len(film["viewmats"]), ()).item()
             size = film["high_size"]
             picture, alpha = trainer.draw(film["viewmats"][i], film["high_K"], size, white)
@@ -145,6 +149,7 @@ def main(argv=None):
     parser.add_argument("--head-height", type=int, default=800)
     parser.add_argument("--max-gaussians", type=int, default=600_000)
     parser.add_argument("--perceptual-weight", type=float, default=0.1)
+    parser.add_argument("--sharp-start", action="store_true", help="START is sharp all around: keep its view from above")
     parser.add_argument("--film", help="pictures of the start splat from orbit_frames.py (default: made here)")
     args = parser.parse_args(argv)
 
@@ -187,13 +192,23 @@ def main(argv=None):
         center, size = framing(splat)
         film = out.with_name(out.stem + "_film")
         record(splat, film, orbit(center, size / math.sin(math.radians(15)) * 1.02, 90, 3, -15, 60), math.radians(30), 256)
+    films = [load_pair(film, size=1024)]
+    if args.sharp_start:
+        from orbit_frames import film as record
+        from orbit_frames import framing, orbit
+
+        close = (middle.cpu().numpy() if hasattr(middle, "cpu") else np.asarray(middle), 1.1 * float(face))
+        for name, (center, size) in (("above", framing(splat)), ("above_head", close)):
+            folder = out.with_name(f"{out.stem}_{name}")
+            record(splat, folder, orbit(center, size / math.sin(math.radians(15)) * 1.02, 60, 3, 25, 85), math.radians(30), 768)
+            films.append(load_pair(folder, size=768))
     perceptual = perceptual_loss() if args.perceptual_weight else None
 
     def place(now, ways, poses):
         return place_frames(now, person, ways, poses, coarse, coarse_cuts)
 
     result, ways, poses = train(with_harmonics(splat, args.harmonics), person, ways, poses, (body, near[1]), (cuts[4], cuts[3]),
-                                args.steps, place, film=load_pair(film, size=1024), perceptual=perceptual,
+                                args.steps, place, films=films, film_share=0.35 if args.sharp_start else 0.15, perceptual=perceptual,
                                 perceptual_weight=args.perceptual_weight, max_gaussians=args.max_gaussians)
     save_ply(out, result)
     save_motion(out.with_suffix(".json"), camera, person, whole, head, frames, ways, poses)

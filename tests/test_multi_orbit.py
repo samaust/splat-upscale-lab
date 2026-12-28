@@ -167,6 +167,10 @@ def test_a_splat_is_aligned_with_pictures():
     a = splats.render(moved, views["viewmats"][1], views["K"], 64, torch.zeros(3))[0]
     b = splats.render(wrong, align_splat.through(change, views["viewmats"][1]), views["K"], 64, torch.zeros(3))[0]
     assert (a - b).abs().max() < 1e-3
+    # Other colours are found and undone.
+    tinted = {**truth, "sh0": truth["sh0"] * 0.8 + 0.2, "shN": truth["shN"] * 0.8}
+    same, gain, _ = align_splat.match_colours(tinted, views)
+    assert (gain - 1.25).abs().max() < 0.02 and (same["sh0"] - truth["sh0"]).abs().max() < 0.05
 
 
 def test_a_clip_is_followed_without_colmap(tmp_path):
