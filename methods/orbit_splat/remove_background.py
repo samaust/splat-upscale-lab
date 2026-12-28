@@ -46,8 +46,10 @@ def outlines_found():
     return outline, None
 
 
-def cut_free(picture, mask, colour=None):
+def cut_free(picture, mask, colour=None, trim=1):
     """The person on a plain colour (blue, green, red), or with the outline as a fourth channel."""
+    if trim:  # the outermost pixels have the most of the background in them
+        mask = cv2.erode(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * trim + 1,) * 2))
     alone = without_background(picture, mask)
     if colour is None:
         return np.dstack([alone, mask])
@@ -61,6 +63,7 @@ def main(argv=None):
     parser.add_argument("output")
     parser.add_argument("--masks", help="HDF5 file with `masks`, one per frame, 0 for the background")
     parser.add_argument("--colour", type=int, nargs=3, default=(128, 128, 128), metavar=("RED", "GREEN", "BLUE"))
+    parser.add_argument("--trim", type=int, default=1, help="pixels to take off all around the person")
     args = parser.parse_args(argv)
     clear = Path(args.output).suffix == ".webm"
     video = cv2.VideoCapture(args.video)
@@ -78,7 +81,7 @@ def main(argv=None):
         found, picture = video.read()
         if not found:
             break
-        writer.stdin.write(cut_free(picture, outline(number, picture), None if clear else args.colour[::-1]).tobytes())
+        writer.stdin.write(cut_free(picture, outline(number, picture), None if clear else args.colour[::-1], args.trim).tobytes())
         number += 1
     writer.stdin.close()
     if writer.wait():
