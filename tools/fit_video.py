@@ -18,6 +18,7 @@ from the height of the face to above the head. It must keep its zoom. This shows
 
 A START that is sharp all around, e.g. from experiments/real_person_orbits.sh, needs --sharp-start. Then what is seen
 from more than 25 degrees above, where the video does not decide, is held to sharp pictures of START, also of the head.
+--sharp-below -60 does the same for the view from 25 to 60 degrees below, if START is good there.
 
 Frames marked as kept are not used. The motion is saved beside the output, for score_video.py.
 """
@@ -150,6 +151,7 @@ def main(argv=None):
     parser.add_argument("--max-gaussians", type=int, default=600_000)
     parser.add_argument("--perceptual-weight", type=float, default=0.1)
     parser.add_argument("--sharp-start", action="store_true", help="START is sharp all around: keep its view from above")
+    parser.add_argument("--sharp-below", type=float, default=0, metavar="DEGREES", help="with --sharp-start: also from below, e.g. -60")
     parser.add_argument("--film", help="pictures of the start splat from orbit_frames.py (default: made here)")
     args = parser.parse_args(argv)
 
@@ -198,9 +200,12 @@ def main(argv=None):
         from orbit_frames import framing, orbit
 
         close = (middle.cpu().numpy() if hasattr(middle, "cpu") else np.asarray(middle), 1.1 * float(face))
-        for name, (center, size) in (("above", framing(splat)), ("above_head", close)):
+        sides = [("above", framing(splat), 25, 85), ("above_head", close, 25, 85)]
+        if args.sharp_below < -25:
+            sides.append(("below", framing(splat), args.sharp_below, -25))
+        for name, (center, size), low, high in sides:
             folder = out.with_name(f"{out.stem}_{name}")
-            record(splat, folder, orbit(center, size / math.sin(math.radians(15)) * 1.02, 60, 3, 25, 85), math.radians(30), 768)
+            record(splat, folder, orbit(center, size / math.sin(math.radians(15)) * 1.02, 60, 3, low, high), math.radians(30), 768)
             films.append(load_pair(folder, size=768))
     perceptual = perceptual_loss() if args.perceptual_weight else None
 
