@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install what turns one video frame into a splat: ComfyUI with MiniMax H3 and an orbit LoRA (42 GB of
-# weights), and the orbit-splats branch of ActionMeshV2. Needs uv, git and an NVIDIA GPU with 24 GB or more.
+# weights), and the orbit code of samaust/actionmeshv2. Needs uv, git and an NVIDIA GPU with 24 GB or more.
 #   setup.sh          everything
 #   setup.sh orbit    only ComfyUI and its weights
 #   setup.sh fit      only ActionMeshV2
@@ -29,7 +29,7 @@ if [ "$part" != fit ]; then
 fi
 
 if [ "$part" != orbit ]; then
-  clone "$ACTIONMESH_URL" "$ACTIONMESH_COMMIT" orbit-splats "$SRC_DIR"
+  clone "$ACTIONMESH_URL" "$ACTIONMESH_COMMIT" main "$SRC_DIR"
   git -C "$SRC_DIR" submodule update -q --init --recursive
   venv="$WORK_DIR/fit-venv"
   [ -d "$venv" ] || uv venv --python 3.11 "$venv"

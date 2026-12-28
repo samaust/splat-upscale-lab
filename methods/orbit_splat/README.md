@@ -1,8 +1,8 @@
 # A splat of a person from one video frame
 
 MiniMax H3 with an orbit LoRA turns one picture into a frozen 360 degree orbit, and a splat is fitted to its
-frames. The method is the [`orbit-splats`](https://github.com/samaust/actionmeshv2/tree/orbit-splats/orbit)
-branch of ActionMeshV2. The scripts here run it without the ComfyUI page, for `experiments/real_person.sh`.
+frames. The method is in the [`orbit`](https://github.com/samaust/actionmeshv2/tree/main/orbit) folder of a
+fork of ActionMeshV2. The scripts here run it without the ComfyUI page, for `experiments/real_person.sh`.
 
 ```bash
 methods/orbit_splat/setup.sh                       # 42 GB of weights, needs a GPU with 24 GB or more
