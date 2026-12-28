@@ -10,6 +10,9 @@ into blur. Here the orbit counts as true, and each other clip gets its own small
   position   one turn and shift of the whole person
   bend       a smooth displacement that differs from place to place, for the hand
 
+Near eye level the orbit shows everything already. There the other clips are left out (--from-height), and half of the
+training goes to the orbit (--orbit-share). Otherwise their many frames outvote it and blur the face.
+
 The corrections are only used to compare with the clip. The .ply holds the person of the orbit. OUT.md tells how well
 frames are predicted that were left out, for each clip, and how large the corrections are.
 """
@@ -198,9 +201,9 @@ def main(argv=None):
     parser.add_argument("--correct", nargs="*", choices=PARTS, default=PARTS, help="nothing after it: no corrections")
     parser.add_argument("--only", nargs="+", metavar="CLIP", help="use only these clips, for example orbit")
     parser.add_argument("--keep", type=int, default=8, help="leave out one frame in so many for scoring, 0 for none")
-    parser.add_argument("--orbit-share", type=float, default=0.0, help="part of the training for the orbit, 0 for as many as it has frames")
-    parser.add_argument("--from-height", type=float, default=0, help="use a vertical clip only this many degrees above and below")
-    parser.add_argument("--steady", type=float, default=0, help="learning rate for small corrections of each camera, e.g. 1e-4")
+    parser.add_argument("--orbit-share", type=float, default=0.5, help="part of the training for the orbit, 0 for as many as it has frames")
+    parser.add_argument("--from-height", type=float, default=30, help="use a vertical clip only this many degrees above and below")
+    parser.add_argument("--steady", type=float, default=1e-4, help="learning rate for small corrections of each camera, 0 for none")
     parser.add_argument("--steps", type=int, default=15_000)
     parser.add_argument("--points", type=int, default=30_000)
     parser.add_argument("--seed", type=int, default=0)

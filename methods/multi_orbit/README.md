@@ -22,11 +22,11 @@ The steps, if you have your own pictures:
 | `place_clips.py` | Only if COLMAP finds too little, for example with plain clothes: follows the vertical clips with a splat of the orbit |
 | [`tools/fit_clips.py`](../../tools/fit_clips.py) | Fits the splat |
 
-H3 draws the person a little differently in each clip. `fit_clips.py` takes the orbit as true and learns a small correction for each other clip: its colour, its position, and a smooth bend of the body. `--correct` with nothing after it turns that off.
+H3 draws the person a little differently in each clip. `fit_clips.py` takes the orbit as true and learns a small correction for each other clip: its colour, its position, and a smooth bend of the body. It uses the vertical clips only from 30 degrees up or down, because near eye level the orbit shows everything already.
 
 `tools/turned_pictures.py` takes the four pictures from a video in which someone turns around.
 
-**Not run on a GPU yet in this repository.** Tested without one: the workflow is accepted by ComfyUI, COLMAP places all 310 frames of clips that were drawn from a 3D character within 0.4 degrees, the fallback without COLMAP finds the camera within 4 degrees and 7 cm even with a poor splat, and the corrections undo most of a known bend. The recipe comes from experiments outside this repository.
+On an A40, the clips take about 45 minutes, the cameras 5 and the fit 10. Results: [Rocketbox](../../experiments/results/rocketbox_orbits.md). `experiments/real_person_orbits.sh` and `place_clips.py` have not been run on a GPU yet. The recipe comes from experiments outside this repository.
 
 ## Licences
 

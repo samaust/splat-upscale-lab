@@ -6,7 +6,7 @@
 # MiniMax H3 gets four true pictures of the character and makes an orbit and four vertical clips. PICTURES=1 gives it
 # only the front, PICTURES=2 also the back. The splats are scored on views between the given pictures:
 #   orbit      from the orbit alone
-#   averaged   from all clips, as if they agreed
+#   averaged   from all frames of all clips, as if they agreed
 #   corrected  from all clips, with a correction for each (tools/fit_clips.py)
 # TRUE_CLIPS=1 adds `ceiling`: the same as corrected, but with clips drawn from the character itself.
 set -euo pipefail
@@ -53,7 +53,7 @@ splat() {  # NAME VIEWS [options]
   splats+=("$name=$out/$name.ply")
 }
 splat orbit "$views" --only orbit --correct
-splat averaged "$views" --correct
+splat averaged "$views" --correct --orbit-share 0 --from-height 0 --steady 0
 splat corrected "$views"
 if [ -n "${TRUE_CLIPS:-}" ]; then
   [ -f "$truth/true/frames.json" ] || "$blender/bin/python" data/rocketbox/clips.py "$character" "$truth/true" --clips --threads "${THREADS:-8}"
