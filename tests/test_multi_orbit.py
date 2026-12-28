@@ -239,3 +239,33 @@ def test_a_dark_background_does_not_shine_through():
     seen = share > 0.15
     assert np.abs(alone[seen].astype(int) - [200, 120, 90]).max() <= 8
     assert picture[seen].astype(int).min(0)[0] < 60 and (alone[share == 1] == picture[share == 1]).all()
+
+
+def test_a_clip_that_starts_from_the_wrong_picture_is_made_again(tmp_path, monkeypatch):
+    def picture(path, column):
+        pixels = np.full((128, 96, 3), 128, np.uint8)
+        pixels[20:110, column:column + 20] = (200, 40, 40)
+        Image.fromarray(pixels).save(path)
+        return path
+
+    given = [picture(tmp_path / f"{i}.png", 10 + 25 * i) for i in range(4)]
+    asked = []
+
+    def fake(comfyui, nodes, server):
+        asked.append((nodes["save"]["inputs"]["filename_prefix"], nodes["noise"]["inputs"]["noise_seed"]))
+        clip, seed = asked[-1][0].split("_", 1)[1], asked[-1][1]
+        angle = 0 if clip == "orbit" else int(clip.split("_")[1])
+        shown = 0 if clip == "rise_090" and seed == 5 else angle // 90  # the first try starts from the front
+        frames = [given[shown]] * make_clips.FRAMES
+        if clip == "orbit":
+            for turn in (90, 180, 270):
+                frames[clip_paths.frame_at(turn)] = given[turn // 90]
+        return frames, 1.0
+
+    monkeypatch.setattr(make_clips, "run", fake)
+    monkeypatch.setattr(make_clips, "on_grey", lambda path, out: Path(out).write_bytes(Path(path).read_bytes()) and out)
+    (tmp_path / "caption.txt").write_text(CAPTION)
+    make_clips.main([str(tmp_path / "clips"), "--pictures", *map(str, given), "--subject", "man", "--prompt",
+                     str(tmp_path / "caption.txt"), "--comfyui", str(tmp_path), "--seed", "5"])
+    assert [seed for name, seed in asked if name.endswith("rise_090")] == [5, 6] and len(asked) == 6
+    assert (tmp_path / "clips/frames.json").exists()

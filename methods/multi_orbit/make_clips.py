@@ -11,6 +11,7 @@ the back and the sides make a large difference, because otherwise the model inve
   1. The orbit, from all pictures, with ORB360.
   2. Four clips that start from it at 0, 90, 180 and 270 degrees, with ORB360 Vertical-LoRA. Each gets the frames of
      the orbit at its start, 90 degrees further and behind. With --starts pictures, it gets the real ones instead.
+     Now and then a clip starts from the wrong one of its three pictures. Then it is made again with another seed.
 
 OUT_DIR gets frames/CLIP_NUMBER.png without compression, and frames.json with every second frame and the planned
 place of its camera, for cut_out.py and find_cameras.py. Clips that are already there are kept.
@@ -82,6 +83,18 @@ def references(clip, count, starts):
     return [(kind, (start + turn) % 360) for turn in (0, 270, 180)]  # the LoRA counts the side counterclockwise
 
 
+def starts_from(frame, pictures, size=(96, 128)):
+    """The number of the picture that a frame looks most like."""
+    import numpy as np
+    from PIL import Image
+
+    def small(path):
+        return np.asarray(Image.open(path).convert("RGB").resize(size, Image.BOX), dtype=float)
+
+    seen = small(frame)
+    return int(np.argmin([np.abs(small(path) - seen).mean() for path in pictures]))
+
+
 def list_frames(out, every, lowest):
     """Write frames.json, with the planned place of the camera for each frame that will be used."""
     rows = []
@@ -103,6 +116,7 @@ def main(argv=None):
     parser.add_argument("--prompt", required=True, help="orbit_3ref_caption.txt from the page of ORB360")
     parser.add_argument("--starts", choices=["orbit", "pictures"], default="orbit", help="what the vertical clips start from")
     parser.add_argument("--seed", type=int, default=20260926)
+    parser.add_argument("--tries", type=int, default=3, help="seeds to try for each clip")
     parser.add_argument("--every", type=int, default=2, help="use every so many frames")
     parser.add_argument("--lowest", type=float, default=-60, help="leave out frames from further below, in degrees")
     parser.add_argument("--comfyui", required=True, help="folder of ComfyUI")
@@ -126,12 +140,19 @@ def main(argv=None):
         (out / f"{clip}.txt").write_text(prompt)
         name = f"{out.name}_{clip}"
         pictures = [give_picture(args.comfyui, path, f"{name}_{i}.png") for i, path in enumerate(paths)]
-        made, seconds = run(args.comfyui, workflow(pictures, prompt, LORAS[clip.split("_")[0]], args.seed, name), args.server)
-        if len(made) != FRAMES:
-            raise SystemExit(f"{clip} has {len(made)} frames instead of {FRAMES}")
+        for seed in range(args.seed, args.seed + args.tries):
+            nodes = workflow(pictures, prompt, LORAS[clip.split("_")[0]], seed, name)
+            made, seconds = run(args.comfyui, nodes, args.server)
+            if len(made) != FRAMES:
+                raise SystemExit(f"{clip} has {len(made)} frames instead of {FRAMES}")
+            if starts_from(made[0], paths) == 0 and starts_from(made[-1], paths) == 0:
+                break
+            print(f"{clip}, seed {seed}: starts or ends at the wrong picture, {seconds:.0f} s", flush=True)
+        else:
+            raise SystemExit(f"{clip} never started from the right picture. Try another --seed")
         for i, picture in enumerate(made):
             shutil.copy(picture, out / "frames" / f"{clip}_{i:03d}.png")
-        print(f"{clip}: {seconds:.0f} s", flush=True)
+        print(f"{clip}, seed {seed}: {seconds:.0f} s", flush=True)
     print(f"{len(list_frames(out, args.every, args.lowest))} frames to use")
 
 
