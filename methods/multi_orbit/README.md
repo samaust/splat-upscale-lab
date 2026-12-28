@@ -26,7 +26,7 @@ H3 draws the person a little differently in each clip. `fit_clips.py` takes the 
 
 `tools/turned_pictures.py` takes the four pictures from a video in which someone turns around.
 
-On an A40, the clips take about 45 minutes, the cameras 5 and the fit 10. Results: [Rocketbox](../../experiments/results/rocketbox_orbits.md) and [a real person](../../experiments/results/real_person_orbits.md). `place_clips.py` has not been run on a GPU yet. The recipe comes from experiments outside this repository.
+On an A40, the clips take about 45 minutes, the cameras 5 and the fit 10. Results: [Rocketbox](../../experiments/results/rocketbox_orbits.md), [a real person](../../experiments/results/real_person_orbits.md) and [one from head to toe](../../experiments/results/full_body.md). `place_clips.py` has not been run on a GPU yet. The recipe comes from experiments outside this repository.
 
 ## Licences
 
