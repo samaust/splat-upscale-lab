@@ -5,7 +5,7 @@
 # turn all the way around. Needs its setup, methods/multi_orbit/setup.sh and HF_TOKEN.
 #
 # The front, the sides and the back come from the video, everything above and below is the guess of MiniMax H3. Frames
-# from more than LOWEST degrees below are left out, because the video often cuts off the legs.
+# from more than LOWEST degrees below are left out, because the video often cuts off the legs. VERSIONS=none saves time.
 #   clips        fitted to the AI clips alone
 #   clips_video  then fitted to the whole video, which decides about all that it shows
 set -euo pipefail
@@ -27,22 +27,22 @@ if [ ! -f "$clips/frames.json" ]; then
     --seed "${SEED:-20260926}" --lowest "${LOWEST:--30}"
 fi
 [ -d "$clips/masks" ] || env PATH="$fit:$PATH" python methods/orbit_splat/cut_out.py "$clips"
-[ -f "$views/transforms_clips.json" ] || env PATH="$fit:$PATH" python methods/multi_orbit/find_cameras.py "$clips" "$views"
+if [ ! -f "$views/all_clips" ]; then
+  height="$(cat "$work/four/height.txt")"
+  if ! env PATH="$fit:$PATH" python methods/multi_orbit/find_cameras.py "$clips" "$views" --height "$height"; then
+    # Plain clothes give COLMAP little to hold on to. The orbit alone is easier, and the others follow from it.
+    env PATH="$fit:$PATH" python methods/multi_orbit/find_cameras.py "$clips" "$views" --height "$height" --only orbit
+    run tools/fit_clips.py "$views" "$out/clips_orbit.ply" --only orbit --correct
+    run methods/multi_orbit/place_clips.py "$clips" "$views" "$out/clips_orbit.ply"
+  fi
+  touch "$views/all_clips"
+fi
 [ -f "$out/clips_raw.ply" ] || run tools/fit_clips.py "$views" "$out/clips_raw.ply"
-[ -f "$out/clips.ply" ] || run tools/turn_splat.py "$out/clips_raw.ply" "$out/clips.ply" --up z --face-height 0.19
+# Onto the four real frames, so that the cameras and movements that were found before also hold for this splat.
+[ -f "$out/clips.ply" ] || run tools/align_splat.py "$out/clips_raw.ply" "$work/four" "$out/clips.ply" | tee "$out/clips_aligned.txt"
+[ -f "$out/clips_video.ply" ] || run tools/fit_video.py "$out/clips.ply" "$work/turn" "$work/camera.json" "$out/clips_video.ply"
 
-# The camera of the first frame, relative to this splat. One camera filmed everything, so the zoom is known.
-first="$work/shots/photo_0.png"
-fov="$(sed -n 's/.*--fov //p' "$out/placement.txt" | head -1)"
-[ -f "$out/clips_used/transforms_photos.json" ] || run tools/locate_photos.py "$out/clips.ply" "$out/clips_used" "$first" --fov "$fov" --max-error 0.05
-[ -f "$work/clips_camera.json" ] || run - "$out/clips_used/transforms_photos.json" "$work/clips_camera.json" <<'PY'
-import json, sys
-source = json.load(open(sys.argv[1]))["frames"][0]["source"]
-json.dump({k: source[k] for k in ("rotation", "shift", "focal", "size")}, open(sys.argv[2], "w"))
-PY
-[ -f "$out/clips_video.ply" ] || run tools/fit_video.py "$out/clips.ply" "$work/turn" "$work/clips_camera.json" "$out/clips_video.ply"
-
-# Each pair of splats is scored with its own camera and movements, on the same frames that no fit has used.
+# Each pair of splats is scored with its own movements, on the same frames that no fit has used.
 {
   cat "$views/cameras.md" "$out/clips_raw.md"
   printf '\nFrom the clips\n\n'
