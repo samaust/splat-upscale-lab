@@ -91,7 +91,8 @@ def main(argv=None):
     frames = Frames(args.frames, False)
     rows = [files[row["file"]] for row in frames.rows]
     ways, poses = motion["ways"][rows], motion["poses"][rows]
-    chosen = nearest(ways)
+    # The turn alone is only roughly right, the rest of it is in the pose.
+    chosen = nearest(torch.stack([motion["person"].settle(way, pose)[0] for way, pose in zip(ways, poses)]))
     for angle, (i, off) in zip(WANTED, chosen):
         print(f"{angle} degrees: {frames.rows[i]['file']}, {off:.1f} degrees off")
     if max(off for _, off in chosen) > 15:
