@@ -122,9 +122,7 @@ def fit(views, clips, steps, points, parts=PARTS, sh_degree=1, first="orbit", us
     optimizers = {clip: torch.optim.Adam(c.rates(scale, faster)) for clip, c in corrections.items()}
     decays = [torch.optim.lr_scheduler.ExponentialLR(o, 0.05 ** (1 / steps)) for o in optimizers.values()]
     nudges = [torch.zeros(6, device=DEVICE, requires_grad=True) for _ in clips]
-    aim = torch.optim.Adam([{"params": [n]} for n in nudges], lr=steady) if steady else None
-    if aim:
-        decays.append(torch.optim.lr_scheduler.ExponentialLR(aim, 0.05 ** (1 / steps)))
+    aims = [torch.optim.Adam([n], lr=steady) for n in nudges] if steady else None
     if first_share:
         groups = [[i for i in used if (clips[i] == first) == wanted] for wanted in (True, False)]
         turns = [shuffled(len(group), steps) if group else None for group in groups]
@@ -143,18 +141,19 @@ def fit(views, clips, steps, points, parts=PARTS, sh_degree=1, first="orbit", us
         background = torch.rand(3, device=DEVICE)
         target = views["color"][i] + (1 - views["alpha"][i]) * background
         picture, trainer.info = draw(trainer.splat, correction, views, i, background, 0 if step < steps // 6 else sh_degree,
-                                     nudges[i] if aim else None)
+                                     nudges[i] if aims else None)
         if "known" in views:
             picture = torch.where(views["known"][i], picture, target)
         loss = image_loss(picture, target)
         if correction is not None:
             loss = loss + correction.effort()
-        if aim:
+        if aims:
             loss = loss + 0.1 * (nudges[i] ** 2).sum()
         trainer.update(loss, log_every)
-        if aim:
-            aim.step()
-            aim.zero_grad(set_to_none=True)
+        if aims:
+            aims[i].param_groups[0]["lr"] = steady * 0.05 ** (step / steps)
+            aims[i].step()
+            aims[i].zero_grad(set_to_none=True)
         if correction is not None:
             optimizers[clips[i]].step()
             optimizers[clips[i]].zero_grad(set_to_none=True)
