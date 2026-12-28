@@ -4,9 +4,10 @@
 #   setup.sh          everything
 #   setup.sh orbit    only ComfyUI and its weights
 #   setup.sh fit      only ActionMeshV2
+# ORBIT_MODEL=ref2va gets the version of H3 for methods/multi_orbit instead, without the orbit LoRA.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/config.sh"
-part="${1:-all}"
+part="${1:-all}"; model="${ORBIT_MODEL:-fl2va}"
 mkdir -p "$WORK_DIR"
 
 clone() {  # URL COMMIT BRANCH FOLDER
@@ -20,10 +21,10 @@ if [ "$part" != fit ]; then
   [ -d "$venv" ] || uv venv --python 3.12 "$venv"
   VIRTUAL_ENV="$venv" uv pip install -r "$COMFYUI/requirements.txt" huggingface_hub
   "$venv/bin/hf" download Comfy-Org/MiniMax-H3 --local-dir "$COMFYUI/models" \
-    diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors \
+    "diffusion_models/minimax_h3_${model}_pruned_int8_convrot.safetensors" \
     text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors \
     vae/minimax_h3_video_vae_int8_convrot.safetensors
-  "$venv/bin/hf" download pablodawson/MiniMax-H3-360-Orbit-LoRA minimax_h3_flf2v_lora_v1.safetensors \
+  [ "$model" != fl2va ] || "$venv/bin/hf" download pablodawson/MiniMax-H3-360-Orbit-LoRA minimax_h3_flf2v_lora_v1.safetensors \
     --local-dir "$COMFYUI/models/loras"
   "$venv/bin/python" -c "import torch; assert torch.cuda.is_available(), 'no GPU'; print('ComfyUI is ready')"
 fi

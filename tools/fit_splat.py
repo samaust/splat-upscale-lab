@@ -11,8 +11,8 @@ import torch
 from splats import DEVICE, load_views, render, save_ply, ssim
 
 
-def starting_points(views, count, seed=0):
-    """Random points that fall inside the subject's outline in every view.
+def starting_points(views, count, seed=0, agree=1.0):
+    """Random points that fall inside the subject's outline in every view, or in this share of them.
 
     Where some views do not show everything, a point must be inside the outline of those that show it, at least half.
     """
@@ -26,7 +26,8 @@ def starting_points(views, count, seed=0):
     kept, total = [], 0
     for _ in range(200):
         points = center + (torch.rand(200_000, 3, device=DEVICE, generator=generator) * 2 - 1) * reach
-        seen = torch.zeros(len(points), device=DEVICE)
+        seen, missed = torch.zeros(len(points), device=DEVICE), torch.zeros(len(points), device=DEVICE)
+        allowed = (1 - agree) * len(views["viewmats"])
         for i, (viewmat, alpha) in enumerate(zip(views["viewmats"], views["alpha"])):
             cam = points @ viewmat[:3, :3].T + viewmat[:3, 3]
             uv = (cam @ views["Ks"][i].T)[:, :2] / cam[:, 2:]
@@ -37,7 +38,9 @@ def starting_points(views, count, seed=0):
             if "known" in views:
                 shown = inside & views["known"][i][xy[:, 1], xy[:, 0], 0]
                 seen, good = seen + shown, good | ~shown
-            points, seen = points[good], seen[good]
+            missed = missed + ~good
+            left = missed <= allowed
+            points, seen, missed = points[left], seen[left], missed[left]
         if "known" in views:
             points = points[seen >= len(views["viewmats"]) / 2]
         kept.append(points)
@@ -106,11 +109,11 @@ def shuffled(count, steps):
         yield order.pop()
 
 
-def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0):
-    torch.manual_seed(seed)
-    means = starting_points(views, points, seed)
+def first_splat(views, points, sh_degree, seed=0, agree=1.0):
+    """Grey Gaussians that fill the subject's outline."""
+    means = starting_points(views, points, seed, agree)
     nearest = torch.cat([torch.cdist(chunk, means).topk(4, largest=False).values[:, 1:] for chunk in means.split(2000)])
-    splat = {
+    return {
         "means": means,
         "scales": nearest.mean(1, keepdim=True).clamp_min(1e-6).log().repeat(1, 3),
         "quats": torch.nn.functional.normalize(torch.randn(points, 4, device=DEVICE), dim=1),
@@ -118,7 +121,11 @@ def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0
         "sh0": torch.zeros(points, 1, 3, device=DEVICE),
         "shN": torch.zeros(points, (sh_degree + 1) ** 2 - 1, 3, device=DEVICE),
     }
-    trainer = Trainer(splat, steps, scene_scale(views["viewmats"]))
+
+
+def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0):
+    torch.manual_seed(seed)
+    trainer = Trainer(first_splat(views, points, sh_degree, seed), steps, scene_scale(views["viewmats"]))
     for step, i in enumerate(shuffled(len(views["color"]), steps)):
         # A new background each time, so transparency cannot hide in one colour.
         background = torch.rand(3, device=DEVICE)

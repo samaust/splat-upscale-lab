@@ -13,6 +13,8 @@ The splat comes out with Y up and no real size. `tools/turn_splat.py --up y --fa
 
 On an A40, the orbit takes 5 minutes and the splat 5 more. Results: [real person](../../experiments/results/real_person.md).
 
+[`methods/multi_orbit`](../multi_orbit) adds clips from above and below.
+
 ## Licences
 
 Nothing of these is copied here; `setup.sh` downloads them.

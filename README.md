@@ -9,6 +9,7 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Works best with photos: sharp and faithful from 3, but can damage the back of the head |
 | [AI-sharpened side views](methods/side_views): replaces missing close-ups | the splat and 1 photo | Works: clean from every side, slightly younger face |
 | [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
+| [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Written and tested in parts, not run on a GPU yet |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
 
