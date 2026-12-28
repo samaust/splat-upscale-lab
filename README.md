@@ -9,13 +9,13 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Works best with photos: sharp and faithful from 3, but can damage the back of the head |
 | [AI-sharpened side views](methods/side_views): replaces missing close-ups | the splat and 1 photo | Works: clean from every side, slightly younger face |
 | [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
-| [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Works: complete from above and below, but the face stays soft |
+| [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Works: complete from above, but the face stays soft. With a video, it adds the top that the video does not show |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
 
 Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
 
-On a real person: [sharpened with a few frames of a video](experiments/results/real_person.md), and [fitted to the whole video](experiments/results/turning_video.md), which is the best result so far. [How many camera heights a head needs](experiments/results/camera_heights.md): one is not enough for the view from above. [A rising camera](experiments/results/rising_camera.md) solves that, so far on a made-up video.
+On a real person: [sharpened with a few frames of a video](experiments/results/real_person.md), and [fitted to the whole video](experiments/results/turning_video.md), which is the best result so far at eye level. [With a top from AI clips](experiments/results/real_person_orbits.md) it also looks right from above. [How many camera heights a head needs](experiments/results/camera_heights.md): one is not enough for the view from above. [A rising camera](experiments/results/rising_camera.md) solves that, so far on a made-up video.
 
 From four pictures and AI clips: [one orbit and four clips over and under](experiments/results/rocketbox_orbits.md).
 
@@ -25,7 +25,7 @@ Each method has its own folder and its own environment, because their Python and
 
 [Rocketbox](data/rocketbox): a computer-generated person rendered from known cameras, so results can be measured against the truth.
 
-A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest. `experiments/real_person_video.sh video.mp4 some_name` then fits the splat to the whole turn. That is much better from the side and behind.
+A video of a real person who turns around works too: `experiments/real_person.sh video.mp4 some_name` makes a splat from one frame ([how](methods/orbit_splat)), sharpens it with others, and scores it with the rest. `experiments/real_person_video.sh video.mp4 some_name` then fits the splat to the whole turn. That is much better from the side and behind. `experiments/real_person_orbits.sh video.mp4 some_name "man in a white shirt"` also lets AI invent the top of the head and the shoulders ([results](experiments/results/real_person_orbits.md)).
 
 The camera may also move, for example from the height of the face to above the head while the person turns twice: put `MOVING=1` before that command, or use `tools/fit_video.py --moving-camera`. On a made-up video this repairs the view from above and also improves the other sides ([results](experiments/results/rising_camera.md)). It has not been tried on a real one.
 
