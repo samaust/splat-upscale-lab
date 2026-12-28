@@ -83,20 +83,32 @@ class Correction(torch.nn.Module):
         return moved.mean().item(), moved.quantile(0.99).item(), changed.item()
 
 
-def draw(splat, correction, views, i, background, sh_degree=None):
+def nudged(viewmat, nudge):
+    """A camera turned and shifted a little: 3 numbers in radians and 3 in metres."""
+    x, y, z = nudge[:3]
+    zero = torch.zeros_like(x)
+    turn = torch.linalg.matrix_exp(torch.stack([zero, -z, y, z, zero, -x, -y, x, zero]).reshape(3, 3))
+    top = torch.cat([turn @ viewmat[:3, :3], (turn @ viewmat[:3, 3] + nudge[3:])[:, None]], 1)
+    return torch.cat([top, viewmat[3:]])
+
+
+def draw(splat, correction, views, i, background, sh_degree=None, nudge=None):
     """View i of the splat, as its clip would show it. Returns the picture and gsplat's info."""
+    viewmat = views["viewmats"][i] if nudge is None else nudged(views["viewmats"][i], nudge)
     if correction is not None:
         means, quats = correction.place(splat["means"], splat["quats"])
         splat = {**splat, "means": means, "quats": quats}
-    picture, alpha, info = render(splat, views["viewmats"][i], views["Ks"][i], views["size"], torch.zeros(3, device=DEVICE), sh_degree)
+    picture, alpha, info = render(splat, viewmat, views["Ks"][i], views["size"], torch.zeros(3, device=DEVICE), sh_degree)
     if correction is not None:
         picture = correction.paint(picture, alpha)
     return picture + (1 - alpha) * background, info
 
 
-def fit(views, clips, steps, points, parts=PARTS, sh_degree=1, first="orbit", used=None, log_every=1000, seed=0, spacing=0.12, faster=1.0):
+def fit(views, clips, steps, points, parts=PARTS, sh_degree=1, first="orbit", used=None, log_every=1000, seed=0, spacing=0.12, faster=1.0,
+        first_share=0.0, steady=0.0):
     """The splat, and a correction for each clip except the first. `used` are the views to fit. `faster` is for the
-    learning rates of the corrections, when there are few steps."""
+    learning rates of the corrections, when there are few steps. With `first_share`, the first clip gets this part of
+    the steps, however few frames it has. `steady` is a learning rate for small corrections of each camera."""
     torch.manual_seed(seed)
     used = list(range(len(clips))) if used is None else used
     chosen = {k: v[used] if k in ("viewmats", "Ks", "alpha", "color", "known") else v for k, v in views.items()}
@@ -109,19 +121,40 @@ def fit(views, clips, steps, points, parts=PARTS, sh_degree=1, first="orbit", us
     # One optimizer each: Adam leaves a clip alone that was not drawn.
     optimizers = {clip: torch.optim.Adam(c.rates(scale, faster)) for clip, c in corrections.items()}
     decays = [torch.optim.lr_scheduler.ExponentialLR(o, 0.05 ** (1 / steps)) for o in optimizers.values()]
-    for step, n in enumerate(shuffled(len(used), steps)):
-        i = used[n]
+    nudges = [torch.zeros(6, device=DEVICE, requires_grad=True) for _ in clips]
+    aim = torch.optim.Adam([{"params": [n]} for n in nudges], lr=steady) if steady else None
+    if aim:
+        decays.append(torch.optim.lr_scheduler.ExponentialLR(aim, 0.05 ** (1 / steps)))
+    if first_share:
+        groups = [[i for i in used if (clips[i] == first) == wanted] for wanted in (True, False)]
+        turns = [shuffled(len(group), steps) if group else None for group in groups]
+
+    def views_in_turn():
+        if not first_share or None in turns:
+            yield from (used[n] for n in shuffled(len(used), steps))
+            return
+        for _ in range(steps):
+            k = int(torch.rand(()).item() >= first_share)
+            yield groups[k][next(turns[k])]
+
+    for step, i in enumerate(views_in_turn()):
         # First a rough shape that all clips share, then what sets them apart.
         correction = corrections.get(clips[i]) if step >= steps // 30 else None
         background = torch.rand(3, device=DEVICE)
         target = views["color"][i] + (1 - views["alpha"][i]) * background
-        picture, trainer.info = draw(trainer.splat, correction, views, i, background, 0 if step < steps // 6 else sh_degree)
+        picture, trainer.info = draw(trainer.splat, correction, views, i, background, 0 if step < steps // 6 else sh_degree,
+                                     nudges[i] if aim else None)
         if "known" in views:
             picture = torch.where(views["known"][i], picture, target)
         loss = image_loss(picture, target)
         if correction is not None:
             loss = loss + correction.effort()
+        if aim:
+            loss = loss + 0.1 * (nudges[i] ** 2).sum()
         trainer.update(loss, log_every)
+        if aim:
+            aim.step()
+            aim.zero_grad(set_to_none=True)
         if correction is not None:
             optimizers[clips[i]].step()
             optimizers[clips[i]].zero_grad(set_to_none=True)
@@ -166,16 +199,23 @@ def main(argv=None):
     parser.add_argument("--correct", nargs="*", choices=PARTS, default=PARTS, help="nothing after it: no corrections")
     parser.add_argument("--only", nargs="+", metavar="CLIP", help="use only these clips, for example orbit")
     parser.add_argument("--keep", type=int, default=8, help="leave out one frame in so many for scoring, 0 for none")
+    parser.add_argument("--orbit-share", type=float, default=0.0, help="part of the training for the orbit, 0 for as many as it has frames")
+    parser.add_argument("--from-height", type=float, default=0, help="use a vertical clip only this many degrees above and below")
+    parser.add_argument("--steady", type=float, default=0, help="learning rate for small corrections of each camera, e.g. 1e-4")
     parser.add_argument("--steps", type=int, default=15_000)
     parser.add_argument("--points", type=int, default=30_000)
     parser.add_argument("--harmonics", type=int, default=1, help="degree of the view-dependent colours")
     args = parser.parse_args(argv)
     clips = [f.get("clip", "orbit") for f in json.loads((Path(args.data) / f"transforms_{args.set}.json").read_text())["frames"]]
     views = load_views(args.data, args.set)
-    rows = [i for i, clip in enumerate(clips) if not args.only or clip in args.only]
+    away = torch.linalg.inv(views["viewmats"])[:, :3, 3]
+    heights = torch.rad2deg(torch.atan2(away[:, 2], away[:, :2].norm(dim=1))).abs().tolist()
+    rows = [i for i, clip in enumerate(clips) if (not args.only or clip in args.only) and
+            (clip == "orbit" or heights[i] >= args.from_height)]
     kept = rows[args.keep // 2::args.keep] if args.keep else []
     splat, corrections = fit(views, clips, args.steps, args.points, args.correct, args.harmonics,
-                             used=[i for i in rows if i not in set(kept)])
+                             used=[i for i in rows if i not in set(kept)],
+                             first_share=args.orbit_share, steady=args.steady)
     save_ply(args.output, splat)
     text = report([clips[i] for i in rows], predict(splat, corrections, views, clips, kept), corrections, splat["means"])
     Path(args.output).with_suffix(".md").write_text(text)

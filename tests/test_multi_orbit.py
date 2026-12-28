@@ -205,6 +205,9 @@ def test_fitting_from_the_command_line(tmp_path):
     fit_clips.main([str(tmp_path), str(tmp_path / "all.ply"), "--steps", "40", "--points", "60", "--keep", "4"])
     assert "| rise_000 |" in (tmp_path / "all.md").read_text() and len(splats.load_ply(tmp_path / "all.ply")["means"]) > 0
     fit_clips.main([str(tmp_path), str(tmp_path / "orbit.ply"), "--steps", "40", "--points", "60", "--only", "orbit", "--correct"])
+    fit_clips.main([str(tmp_path), str(tmp_path / "steady.ply"), "--steps", "40", "--points", "60", "--orbit-share", "0.5",
+                    "--from-height", "30", "--steady", "1e-3"])
+    assert "| rise_000 |" in (tmp_path / "steady.md").read_text()
     assert "rise_000" not in (tmp_path / "orbit.md").read_text()
 
 
