@@ -80,6 +80,8 @@ def options(argv=None):
                             "for edgar 0.33, because it makes so many)")
     group.add_argument("--start", type=float, default=1.0,
                        help="below 1, e.g. 0.9, paints over the blurry view: safer pose, less sharp")
+    group.add_argument("--views-from", metavar="SPLAT",
+                       help="draw the views from this splat instead of the input; it must be in the same place")
     group.add_argument("--reuse-views", action="store_true", help="take the AI views of the last run from WORK_DIR")
     group.add_argument("--ai-python", help=argparse.SUPPRESS)
     group = parser.add_argument_group("refit")
@@ -141,8 +143,10 @@ def options(argv=None):
         args.turn = args.turn or (AROUND if edgar else [[-45, 0], [45, 0]])
         args.tries = args.tries or (1 if edgar else 2)
         args.real_share = args.real_share or (0.33 if edgar else None)
-    elif args.turn or args.reuse_views:
-        parser.error("--turn and --reuse-views need --side-views ai")
+        if args.views_from and not Path(args.views_from).is_file():
+            parser.error(f"{args.views_from} not found")
+    elif args.turn or args.reuse_views or args.views_from:
+        parser.error("--turn, --views-from and --reuse-views need --side-views ai")
     args.work_dir = Path(args.work_dir) if args.work_dir else Path(args.output).with_suffix("").with_name(
         Path(args.output).stem + "_work")
     return args
@@ -200,7 +204,8 @@ def add_side_views(args, splat, distance):
     info = json.loads((folder.parent / f"transforms_{folder.name}.json").read_text())
     first = info["frames"][args.use[0]]
     camera = np.array(first["transform_matrix"])
-    film(splat, views, [turned(camera, *turn, distance) for turn in args.turn],
+    shown = load_ply(args.views_from) if args.views_from else splat
+    film(shown, views, [turned(camera, *turn, distance) for turn in args.turn],
          first.get("camera_angle_x", info["camera_angle_x"]), info["w"])
     run_editor(args, views, folder.parent / first["file_path"], tries)
     rows = pick(views, tries, folder, chosen, likeness_scorer(), args.use[0], also=args.use[1:],

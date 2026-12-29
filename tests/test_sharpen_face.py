@@ -108,6 +108,12 @@ def test_edgar_covers_the_front_and_the_photo_keeps_its_share(scene):
     assert len(frames) == 27
     shares = [f["share"] for f in frames]
     assert shares[0] == pytest.approx(0.33) and sum(shares) == pytest.approx(1)
+    # The views may come from another splat than the one that is sharpened.
+    other = folder / "true.ply"
+    splats.save_ply(other, small_splat())
+    run("--use", "0", "--distance", str(DISTANCE), "--model", "edgar", "--views-from", str(other))
+    drawn, true = (pick_views.read(p) for p in (folder / "out_work/views/frames/0000.png", folder / "edited/frames/0000.png"))
+    assert np.abs(drawn - true).max() < 0.02
     # Every place is another one, and none is the photo's own.
     assert len({tuple(np.round(f["transform_matrix"], 4)[:3, 3]) for f in frames}) == 27
     sheet = Image.open(folder / "out_work/chosen/tries.jpg")
@@ -176,6 +182,8 @@ def test_one_photo_without_ai(scene):
     (["--use", "0", "--distance", "2", "--ai-python", "missing"], "methods/side_views/setup.sh"),
     (["--use", "0", "--distance", "2", "--model", "edgar", "--ai-python", "missing"], "methods/edgar/setup.sh"),
     (["--use", "0", "--distance", "2", "--model", "edgar", "--start", "0.9"], "blurry view"),
+    (["--use", "0", "1", "--views-from", "x.ply"], "--side-views ai"),
+    (["--use", "0", "--distance", "2", "--views-from", "x.ply"], "x.ply not found"),
     (["--use", "0", "--distance", "2", "--real-share", "1.5"], "between 0 and 1"),
 ])
 def test_wrong_options_are_explained(scene, capsys, extra, message):
