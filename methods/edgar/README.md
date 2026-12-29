@@ -31,7 +31,7 @@ python tools/sharpen_face.py input.ply output.ply --photos front.jpg --model edg
 
 ## Status
 
-Works on an A40 (2026-12-29), and used less than 16 GB. [Results on two Rocketbox characters](../../experiments/results/rocketbox_edgar.md): it removes the damage that a refit to one photo leaves at the sides, and the person stays the same. It is softer than Qwen but more exact. Three real photos are still better, and it does not improve them.
+Works on an A40 (2026-12-29), and used less than 16 GB. [Results on two Rocketbox characters](../../experiments/results/rocketbox_edgar.md): it removes the damage that a refit to one photo leaves at the sides, and the person stays the same. It is softer than Qwen but more exact. Three real photos are still better. On [a real man](../../experiments/results/real_person_one_photo.md) it makes one photo cleaner but not truer, and it repairs what three photos leave.
 
 ## Things to watch
 

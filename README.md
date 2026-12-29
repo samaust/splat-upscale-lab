@@ -22,10 +22,9 @@ From four pictures and AI clips: [one orbit and four clips over and under](exper
 
 ## Next steps
 
-1. **EDGAR on a real person**, from one frame of a video. On computer-generated people [it works](experiments/results/rocketbox_edgar.md).
-2. **SRGS and SplatSuRe.** Both enlarge the original photos and refit the splat. SplatSuRe adds AI detail only where no closer photo exists, so it needs a new test set with photos from mixed distances.
-3. **A fair scoreboard.** The scores against the truth come from one character, or two for EDGAR, and mostly from one run each. More characters, a splat made by AI, repeated runs, and one table with every method.
-4. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best.
+1. **SRGS and SplatSuRe.** Both enlarge the original photos and refit the splat. SplatSuRe adds AI detail only where no closer photo exists, so it needs a new test set with photos from mixed distances.
+2. **A fair scoreboard.** The scores against the truth come from one character, or two for EDGAR, and mostly from one run each. More characters, a splat made by AI, repeated runs, and one table with every method.
+3. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best.
 
 To watch, as their code is not out yet: [SuperHead](https://github.com/humansensinglab/super-head) and [ConFi-GS](https://arxiv.org/abs/2605.24964).
 
@@ -55,7 +54,7 @@ The camera may also move, for example from the height of the face to above the h
 | [1 photo + Qwen + EDGAR](#1-photo--qwen--edgar) | 0.93 | 0.86 | cleanest from 1 photo, slightly soft | about 18 min | 41 GB |
 | [3 real photos](#3-real-photos) | 0.95 to 0.96 | 0.94 | **best** | 3 min | 3 GB |
 
-Take 3 real photos if you can. The likeness is with the true face of [two computer-generated people](experiments/results/rocketbox_edgar.md), where 1 is identical, from photos whose cameras were known exactly. Two equal runs differ by about 0.02.
+Take 3 real photos if you can. **On [a real man](experiments/results/real_person_one_photo.md)**, the AI made one photo cleaner but not more like him, because it can only guess his sides. With 3 real photos, EDGAR did help there ([command](#3-real-photos--edgar)). With a video, [fit the whole video](#test-data) instead. The likeness is with the true face of [two computer-generated people](experiments/results/rocketbox_edgar.md), where 1 is identical, from photos whose cameras were known exactly. Two equal runs differ by about 0.02.
 
 ![Five ways to sharpen a face](experiments/results/rocketbox_edgar.jpg)
 
@@ -115,6 +114,14 @@ No AI. One from the front, and one from about 45 degrees to each side.
 
 ```bash
 python tools/sharpen_face.py finer.ply three_photos.ply --photos front.jpg left.jpg right.jpg --original person.ply
+```
+
+### 3 real photos + EDGAR
+
+If the photos leave tears or double edges, which happens when the splat's shape is not quite right. EDGAR repairs them. If they do not, it only makes the face softer. Only for non-commercial use.
+
+```bash
+python tools/sharpen_face.py finer.ply three_edgar.ply --photos front.jpg left.jpg right.jpg --side-views ai --model edgar --original person.ply
 ```
 
 ### Check the result
