@@ -10,7 +10,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ $# -ge 2 ] || { sed -n '2,8p' "$0"; exit 1; }
 work="$root/work/real/$2"; height="${3:-720}"
 mkdir -p "$work"
-read -r wide high <<< "$(ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=s=' ':p=0 "$1")"
+IFS=, read -r wide high _ <<< "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$1")"
 # Both videos show the same part of the picture, and the small one is smaller by a whole number.
 times=$((high / height)); w=$((wide / (2 * times) * 2)); h=$((high / (2 * times) * 2))
 part="crop=$((w * times)):$((h * times))"
