@@ -121,7 +121,8 @@ def test_fit_to_enlarged_pictures(data, tmp_path):
         Image.alpha_composite(Image.new("RGBA", picture.size, "white"), picture).convert("RGB").save(tmp_path / f"{i:02d}.png")
     pictures = fit_splat.load_enlarged(tmp_path, views)
     first = fit_splat.fit(views, steps=1, points=100)
-    sharp = fit_splat.fit_enlarged(views, pictures, steps=300, points=100, sh_every=100)
+    sharp = fit_splat.fit_large(views, 48, 300, 100, pictures, sh_every=100)
+    without_ai = fit_splat.fit_large(views, 48, 300, 100, sh_every=100)
     # The checks are made on black, so white Gaussians around the ball would show.
     true = splats.load_views(data, "test")
 
@@ -130,7 +131,7 @@ def test_fit_to_enlarged_pictures(data, tmp_path):
             return sum((splats.render(splat, v, true["K"], 48, torch.zeros(3))[0] - c).abs().mean().item()
                        for v, c in zip(true["viewmats"], true["color"]))
 
-    assert error(sharp) < 0.7 * error(first)
+    assert error(sharp) < 0.7 * error(first) and error(without_ai) < 0.7 * error(first)
     (tmp_path / "00.png").unlink()
     with pytest.raises(ValueError, match="13 pictures"):
         fit_splat.load_enlarged(tmp_path, views)

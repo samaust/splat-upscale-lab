@@ -10,6 +10,7 @@
 #   low          fitted to the small photos: the splat to improve
 #   anchorsplat  low, upscaled without its photos
 #   refit_*      low, refitted to enlarged photos with tools/refine_splat.py, which also checks the small ones
+#   low_large    fitted to the small photos too, but drawn at 1024 pixels and reduced to compare; no AI
 #   fit_*        made anew from the enlarged photos with tools/fit_splat.py, which also checks the small ones
 #   srgs         made anew by SRGS, which enlarges the photos with SwinIR and trusts them everywhere
 #   splatsure_*  made anew by SplatSuRe, with photos enlarged by SwinIR or by SeedVR2, one by one
@@ -60,6 +61,7 @@ for kind in bicubic swinir seedvr2 true; do
   [ -f "$out/refit_$kind.ply" ] ||
     python tools/refine_splat.py "$out/low.ply" "$out/refit_$kind.ply" "$photos=$photos/$kind"
 done
+[ -f "$out/low_large.ply" ] || python tools/fit_splat.py "$photos" "$out/low_large.ply" --set frames --close-ups --draw-size 1024
 for kind in swinir seedvr2; do
   [ -f "$out/fit_$kind.ply" ] || python tools/fit_splat.py "$photos" "$out/fit_$kind.ply" --set frames --close-ups --enlarged "$photos/$kind"
 done
@@ -71,7 +73,7 @@ done
 [ -f "$out/small_only.ply" ] || USE=none methods/splatsure/train.sh "$photos" swinir "$out/small_only.ply"
 
 splats=()
-for splat in low anchorsplat refit_bicubic refit_swinir refit_seedvr2 fit_swinir fit_seedvr2 small_only srgs splatsure_swinir splatsure_swinir_all \
+for splat in low low_large anchorsplat refit_bicubic refit_swinir refit_seedvr2 fit_swinir fit_seedvr2 small_only srgs splatsure_swinir splatsure_swinir_all \
   splatsure_seedvr2 splatsure_seedvr2_all ceiling refit_true; do splats+=("$splat=$out/$splat.ply"); done
 python tools/compare_splats.py "$data" "$out/comparison" "${splats[@]}"
 extra=()
