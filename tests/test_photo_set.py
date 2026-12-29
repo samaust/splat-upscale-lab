@@ -66,7 +66,7 @@ def test_quaternions_give_the_same_rotation():
 
 def test_photos_for_all_methods(photos):
     out = photos / "set"
-    photo_set.main(["make", str(photos / "data"), str(out), "--set", "frames", "--size", "32"])
+    photo_set.main(["make", str(photos / "data"), str(out), "--set", "frames", "--size", "32", "--shrink", "average"])
     # As input for upscalers and for refine_splat.py: the same as loading the small photos directly.
     small, wanted = refine_splat.load_pair(out, size=64), splats.load_views(photos / "data", "frames", 32)
     assert torch.allclose(small["color"], wanted["color"], atol=0.01)
@@ -95,6 +95,17 @@ def test_photos_for_all_methods(photos):
     (enlarged / "8.png").unlink()
     with pytest.raises(ValueError, match="8 pictures"):
         photo_set.main(["add", str(out), str(enlarged), "ai"])
+
+
+def test_photos_are_reduced_like_the_upscalers_expect(photos):
+    out = photos / "set"
+    photo_set.main(["make", str(photos / "data"), str(out), "--set", "frames", "--size", "32"])
+    first = json.loads((photos / "data/transforms_frames.json").read_text())["frames"][0]["file_path"]
+    large = Image.open(photos / "data" / first).convert("RGBA")
+    white = Image.new("RGBA", large.size, "white")
+    white.alpha_composite(large)
+    wanted = np.asarray(white.convert("RGB").resize((32, 32), Image.BICUBIC)).astype(int)
+    assert abs(np.asarray(Image.open(out / "on_white/0000.png")) - wanted).max() <= 2
 
 
 def test_close_ups_do_not_cut_off_the_starting_points(photos):

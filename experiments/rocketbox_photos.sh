@@ -51,7 +51,7 @@ for kind in swinir seedvr2; do
   [ -d "$photos/colmap/images_$kind" ] || python tools/photo_set.py add "$photos" "$photos/$kind" "$kind"
 done
 
-[ -f "$out/low.ply" ] || python tools/fit_splat.py "$data" "$out/low.ply" --set mixed --size 256 --close-ups
+[ -f "$out/low.ply" ] || python tools/fit_splat.py "$photos" "$out/low.ply" --set frames --close-ups
 [ -f "$out/ceiling.ply" ] || python tools/fit_splat.py "$data" "$out/ceiling.ply" --set mixed --close-ups
 [ -f "$out/anchorsplat.ply" ] || methods/anchorsplat/upscale.sh "$out/low.ply" "$out/anchorsplat.ply" 20x
 for kind in bicubic swinir seedvr2; do

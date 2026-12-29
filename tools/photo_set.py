@@ -3,6 +3,9 @@
     python tools/photo_set.py make DATA OUT_DIR --set mixed --size 256
     python tools/photo_set.py add OUT_DIR ENLARGED NAME
 
+Upscalers such as SwinIR learned from photos reduced with bicubic interpolation, and tests of upscaling do the same, so
+that is the default. On photos reduced by averaging (--shrink average), SwinIR draws dark lines around the subject.
+
 `make` reduces the photos and writes, in OUT_DIR:
   frames/, transforms_frames.json, video.mkv   like orbit_frames.py, for upscalers and for refine_splat.py
   colmap/images, colmap/sparse/0               on white, with the same starting points as fit_splat.py uses,
@@ -76,7 +79,15 @@ def write_sparse(folder, views, points):
     PlyData([PlyElement.describe(data, "vertex")]).write(str(folder / "points3D.ply"))
 
 
-def make(data, out_dir, name, size, points=10_000):
+def shrink(path, size):
+    """Premultiplied colours and alpha of a picture, reduced with bicubic interpolation. Values can be a bit out of range."""
+    rgba = np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32) / 255
+    bands = [*np.moveaxis(rgba[..., :3] * rgba[..., 3:], -1, 0), rgba[..., 3]]
+    small = np.stack([np.asarray(Image.fromarray(b).resize((size, size), Image.BICUBIC)) for b in bands], axis=-1)
+    return small[..., :3], small[..., 3:]
+
+
+def make(data, out_dir, name, size, points=10_000, average=False):
     import imageio_ffmpeg
     from fit_splat import starting_points
     from splats import load_views
@@ -93,6 +104,8 @@ def make(data, out_dir, name, size, points=10_000):
     video.send(None)
     frames = []
     for i, (color, alpha) in enumerate(zip(views["color"].cpu().numpy(), views["alpha"].cpu().numpy())):
+        if not average:
+            color, alpha = shrink(Path(data) / info["frames"][i]["file_path"], size)
         rgba = np.concatenate([color / np.maximum(alpha, 1e-6), alpha], axis=-1)
         Image.fromarray((rgba.clip(0, 1) * 255).round().astype(np.uint8), "RGBA").save(out_dir / f"frames/{i:04d}.png")
         white = np.ascontiguousarray(((color + 1 - alpha).clip(0, 1) * 255).round().astype(np.uint8))
@@ -123,13 +136,14 @@ def main(argv=None):
     command.add_argument("out_dir")
     command.add_argument("--set", default="mixed")
     command.add_argument("--size", type=int, default=256)
+    command.add_argument("--shrink", choices=["bicubic", "average"], default="bicubic", help="how to reduce the photos")
     command = commands.add_parser("add")
     command.add_argument("out_dir", help="folder made by `make`")
     command.add_argument("enlarged", help="folder with one larger PNG for each frame, in the same order")
     command.add_argument("name")
     args = parser.parse_args(argv)
     if args.command == "make":
-        print(f"{make(args.data, args.out_dir, args.set, args.size)} photos in {args.out_dir}")
+        print(f"{make(args.data, args.out_dir, args.set, args.size, average=args.shrink == 'average')} photos in {args.out_dir}")
     else:
         add(args.out_dir, args.enlarged, args.name)
 
