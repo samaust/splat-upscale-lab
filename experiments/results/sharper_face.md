@@ -20,3 +20,25 @@ In a video that shows someone from head to toe, the face has few pixels: 90 in h
 - **Part of the gain needs no AI.** Fitting to enlarged pictures instead of small ones already gives the better likeness and PSNR: the splat is drawn finer than the video, and many frames together know more than one. But it stays blurry.
 - By PSNR, no AI is slightly better. That is usual: a blurry guess is never far off, and a sharp curl in the wrong place counts twice.
 - Shrinking a clean 4K video is kinder than a real small video, with its noise and compression.
+
+## The man who is visible from head to toe
+
+2026-12-29, the same A40. `LOWEST=-60 PLAIN=1 experiments/sharper_face.sh` after the [full way with five AI clips](full_body.md) for a man from People-Snapshot (Alldieck et al., *Video Based Reconstruction of 3D People Models*, CVPR 2018, only for non-commercial use, so without pictures here). There is no larger original of this video. The scores are against ten frames of the video itself, which cannot reward new detail. They only show whether the face drifts away.
+
+| Splat | Likeness ↑ | PSNR front ↑ | Side | Back | LPIPS front ↓ | Side | Back |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `clips_video`: as before | 0.934 | 30.5 | 29.5 | 29.5 | 0.021 | 0.030 | 0.029 |
+| `clips_video_plain`: heads enlarged without AI | 0.930 | 29.9 | 30.0 | 29.2 | 0.030 | 0.034 | 0.039 |
+| `clips_video_sharp`: heads enlarged with AI | 0.907 | 29.0 | 29.5 | 28.8 | 0.048 | 0.049 | 0.059 |
+
+- **Both are cleaner by eye**, also from above and below: no more stray hairs around the head, one nose instead of nearly two from below, a cleaner mouth and ear. The body is unchanged.
+- **AI adds little here**: a sharper outline and beard stubble. The eyes stay soft. The likeness is a bit lower, and nobody can check whether the new detail is his. This video is softer than a clean 4K one that was shrunk, so there is less for the upscaler to hold on to.
+- **Without AI is the safer choice for him**, and with AI the one that looks a little sharper.
+
+These scores need `--finer 4`: the splat is drawn 4 x 4 times finer and averaged. Drawn straight at the size of the video, thin Gaussians get hard edges, and the likeness of the last row was only 0.890.
+
+## In short
+
+Always enlarge the heads (`PLAIN=1`), it costs 10 minutes. Trust the version with AI if the video is clean, and compare the two if it is not. One person was tested each way, and each version was fitted once. The scores of the same splat differ by about 0.01 in likeness between runs of the whole way.
+
+One version takes about 11 minutes on an A40, plus 5 for the upscaler.
