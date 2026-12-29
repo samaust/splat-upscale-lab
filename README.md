@@ -10,14 +10,26 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | [AI-sharpened side views](methods/side_views): replaces missing close-ups | the splat and 1 photo | Works: clean from every side, slightly younger face |
 | [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
 | [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Works: complete from above, but the face stays soft. With a video, it adds the top that the video does not show |
+| [EDGAR](methods/edgar): repairs views from all around the front | the splat and 1 photo | Works: the sides are clean and the person stays the same, softer than Qwen's. Cleanest after Qwen |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
 
-Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
+Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [one photo with EDGAR](experiments/results/rocketbox_edgar.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
 
 On a real person: [sharpened with a few frames of a video](experiments/results/real_person.md), and [fitted to the whole video](experiments/results/turning_video.md), which is the best result so far at eye level. [With a top from AI clips](experiments/results/real_person_orbits.md) it also looks right from above, and for [someone who is visible from head to toe](experiments/results/full_body.md) also from below. If the face is small in the video, [enlarging the heads first](experiments/results/sharper_face.md) makes it sharper. [How many camera heights a head needs](experiments/results/camera_heights.md): one is not enough for the view from above. [A rising camera](experiments/results/rising_camera.md) solves that, so far on a made-up video.
 
 From four pictures and AI clips: [one orbit and four clips over and under](experiments/results/rocketbox_orbits.md).
+
+## Next steps
+
+1. **EDGAR on a real person**, from one frame of a video. On computer-generated people [it works](experiments/results/rocketbox_edgar.md).
+2. **SRGS and SplatSuRe.** Both enlarge the original photos and refit the splat. SplatSuRe adds AI detail only where no closer photo exists, so it needs a new test set with photos from mixed distances.
+3. **A fair scoreboard.** The scores against the truth come from one character, or two for EDGAR, and mostly from one run each. More characters, a splat made by AI, repeated runs, and one table with every method.
+4. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best.
+
+To watch, as their code is not out yet: [SuperHead](https://github.com/humansensinglab/super-head) and [ConFi-GS](https://arxiv.org/abs/2605.24964).
+
+## How it is organised
 
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 
@@ -33,24 +45,97 @@ The camera may also move, for example from the height of the face to above the h
 
 ## Sharpen a face
 
-`tools/sharpen_face.py` works from ordinary photos of the person. It works out where each was taken from, and AI can make the side views that are missing:
+`tools/sharpen_face.py` works from ordinary photos of the person. It works out where each was taken from. If the sides are missing, AI can make them. There are five ways, from the same splat:
+
+| Way | Likeness, man | Woman | From the side | Time on an A40 | GPU memory |
+| --- | ---: | ---: | --- | ---: | ---: |
+| [1 photo](#1-photo) | 0.88 to 0.90 | 0.84 | streaks on the cheek, ear and collar | 3 min | 3 GB |
+| [1 photo + EDGAR](#1-photo--edgar) | 0.91 to 0.93 | 0.84 | clean, a bit soft | about 6 min | 16 GB |
+| [1 photo + Qwen](#1-photo--qwen) | 0.91 | 0.86 | sharpest, small tears at the collar and nose | 14 min | 41 GB |
+| [1 photo + Qwen + EDGAR](#1-photo--qwen--edgar) | 0.93 | 0.86 | cleanest from 1 photo, slightly soft | about 18 min | 41 GB |
+| [3 real photos](#3-real-photos) | 0.95 to 0.96 | 0.94 | **best** | 3 min | 3 GB |
+
+Take 3 real photos if you can. The likeness is with the true face of [two computer-generated people](experiments/results/rocketbox_edgar.md), where 1 is identical, from photos whose cameras were known exactly. Two equal runs differ by about 0.02.
+
+![Five ways to sharpen a face](experiments/results/rocketbox_edgar.jpg)
+
+### Before you start
+
+You need the splat (`person.ply`), and a photo from the front (`front.jpg`). The setup needs Linux, an NVIDIA GPU, the CUDA 11.8 toolkit and [uv](https://docs.astral.sh/uv/). Make the splat finer first, as all five were tested that way:
 
 ```bash
+tools/setup.sh
+methods/anchorsplat/setup.sh
+methods/anchorsplat/upscale.sh person.ply finer.ply
 source work/tools-venv/bin/activate
+```
 
-# Three real photos, front and both sides: the best result with photos
-python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg right.jpg
+Photos should show the face with the same expression as the splat, turned at most about 50 degrees from the front, without glasses or hair that the splat does not have.
+
+### 1 photo
+
+No AI. Good if the splat is only seen from within about 30 degrees of the photo.
+
+```bash
+python tools/sharpen_face.py finer.ply one_photo.ply --photos front.jpg --side-views real --original person.ply
+```
+
+### 1 photo + EDGAR
+
+[EDGAR](methods/edgar) repairs the sides that the photo leaves streaky, in 26 views. Only for non-commercial use.
+
+```bash
+methods/edgar/setup.sh  # once
+python tools/sharpen_face.py finer.ply edgar.ply --photos front.jpg --model edgar --original person.ply
+```
+
+### 1 photo + Qwen
+
+[Qwen-Image-Edit](methods/side_views) paints two sharp side views.
+
+```bash
+methods/side_views/setup.sh  # once
+python tools/sharpen_face.py finer.ply qwen.ply --photos front.jpg --model qwen --original person.ply
+```
+
+### 1 photo + Qwen + EDGAR
+
+First Qwen, then EDGAR repairs what Qwen leaves. It needs both setups above. Only for non-commercial use.
+
+```bash
+python tools/sharpen_face.py finer.ply qwen.ply --photos front.jpg --model qwen --original person.ply
+python tools/sharpen_face.py finer.ply qwen_edgar.ply --photos front.jpg --model edgar --views-from qwen.ply --original person.ply
+```
+
+The second command starts from `finer.ply` again on purpose, and takes only the views from `qwen.ply`.
+
+### 3 real photos
+
+No AI. One from the front, and one from about 45 degrees to each side.
+
+```bash
+python tools/sharpen_face.py finer.ply three_photos.ply --photos front.jpg left.jpg right.jpg --original person.ply
+```
+
+### Check the result
+
+Next to `output.ply`, the folder `output_work` has two pictures that are worth a look before you use the splat:
+
+- `placed/check.jpg`: each photo must line up with the splat.
+- `chosen/tries.jpg`: the AI views, which are a guess. A scar or a haircut that the photo does not show cannot come back.
+
+### Other ways
+
+```bash
+# Two real photos: AI makes only the missing side
+python tools/sharpen_face.py finer.ply two_photos.ply --photos front.jpg left.jpg --side-views ai --turn 45 0
 
 # Frames of a video: more than three help
 python tools/pick_frames.py video.mp4 frames --turns 0 -40 40 -13 13 -26 26 -50 50
-python tools/sharpen_face.py input.ply output.ply --photos frames/*.png --same-zoom --max-error 0.05
-
-# One real photo: AI makes the side views (run methods/side_views/setup.sh first)
-python tools/sharpen_face.py input.ply output.ply --photos front.jpg
-
-# Two real photos: AI makes only the missing side
-python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg --side-views ai --turn 45 0
+python tools/sharpen_face.py finer.ply frames.ply --photos frames/*.png --same-zoom --max-error 0.05
 ```
+
+### Options
 
 | Option | Use |
 | --- | --- |
@@ -61,13 +146,13 @@ python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg --
 | `--max-error 0.02` | Refuse photos that match the splat worse than this part of the face's height |
 | `--side-views real`, `ai` or `auto` | Only the photos, or AI views as well. `auto` uses AI when there is one photo |
 | `--turn DEGREES TILT` | An AI view to add, measured from the first photo. Repeat for more |
-| `--tries 4` | More tries per AI view, about 2.5 minutes each |
+| `--model qwen`, `klein` or `edgar` | Which AI makes the views |
+| `--tries 4` | More tries per AI view, about 2.5 minutes each with `qwen` |
+| `--views-from SPLAT` | Draw the views for the AI from another splat in the same place, for example the result of another way |
 | `--reuse-views` | Refit again without making the AI views again |
 | `--original low.ply` | The splat from before upscaling, which the body must still match |
 
 `--help` lists the rest.
-
-Photos should show the face with the same expression as the splat, turned at most about 50 degrees from the front, without glasses or hair that the splat does not have. Two pictures are worth a look before using the result: `output_work/placed/check.jpg`, where each photo must line up with the splat, and `output_work/chosen/tries.jpg`, because AI views are a guess.
 
 ## Run the experiment
 

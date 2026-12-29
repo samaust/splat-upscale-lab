@@ -17,8 +17,10 @@ see if it is right. For photos with known cameras, --photos takes a folder of sq
 size instead, on a transparent or white background. Their cameras are in transforms_<folder name>.json
 beside it, in the NeRF/Blender convention. Z is up, and lengths are in the splat's units, here metres.
 
-AI side views need methods/side_views/setup.sh and a GPU with 48 GB. Look at WORK_DIR/chosen/tries.jpg
-before trusting them: the sides are a guess. The splat outside --radius around the head is not changed.
+AI side views need methods/side_views/setup.sh and a GPU with 48 GB. With --model edgar they need
+methods/edgar/setup.sh instead, a GPU with 16 GB, and come from 26 angles instead of 2. Look at
+WORK_DIR/chosen/tries.jpg before trusting them: the sides are a guess. The splat outside --radius around the
+head is not changed.
 """
 import argparse
 import json
@@ -33,6 +35,8 @@ from refine_splat import keep_changes_near, load_pair, load_photos, looked_at, p
 from splats import load_ply, save_ply
 
 ROOT = Path(__file__).resolve().parents[1]
+# EDGAR repairs a view in under a second and holds the pose, so it can cover the whole front of the head.
+AROUND = [[turn, tilt] for tilt in (0, 15, -15) for turn in range(-60, 61, 15) if turn or tilt]
 
 
 def options(argv=None):
@@ -66,13 +70,23 @@ def options(argv=None):
     group = parser.add_argument_group("AI side views")
     group.add_argument("--turn", type=float, nargs=2, action="append", metavar=("DEGREES", "TILT"),
                        help="a view to add, as degrees around and up from the first photo; repeat for more. A positive "
-                            "turn goes to the right of someone facing the person (default: -45 0 and 45 0)")
-    group.add_argument("--model", choices=("qwen", "klein"), default="qwen")
-    group.add_argument("--tries", type=int, default=2, help="pictures per view; the best one is kept")
+                            "turn goes to the right of someone facing the person (default: -45 0 and 45 0; for edgar, "
+                            "every 15 degrees up to 60 to each side and 15 up and down)")
+    group.add_argument("--model", choices=("qwen", "klein", "edgar"), default="qwen",
+                       help="qwen and klein paint a new picture, edgar repairs the blurry one")
+    group.add_argument("--tries", type=int, help="pictures per view; the best one is kept (default: 2, for edgar 1)")
+    group.add_argument("--real-share", type=float, metavar="PART",
+                       help="part of the refit for the real photos together (default: every picture counts the same; "
+                            "for edgar 0.33, because it makes so many)")
     group.add_argument("--start", type=float, default=1.0,
                        help="below 1, e.g. 0.9, paints over the blurry view: safer pose, less sharp")
+    group.add_argument("--views-from", metavar="input|photos|SPLAT",
+                       help="what to draw the blurry views from. input: the splat as it is (default for qwen and klein). "
+                            "photos: after a first refit to the real photos alone, which is sharp from the front and "
+                            "damaged at the sides (default for edgar, which repairs just that). Or another splat in the "
+                            "same place")
     group.add_argument("--reuse-views", action="store_true", help="take the AI views of the last run from WORK_DIR")
-    group.add_argument("--ai-python", default=str(ROOT / "work/side_views/venv/bin/python"), help=argparse.SUPPRESS)
+    group.add_argument("--ai-python", help=argparse.SUPPRESS)
     group = parser.add_argument_group("refit")
     group.add_argument("--original", help="splat that the result must still match from afar: the one before "
                                           "upscaling, if there is one (default: the input)")
@@ -117,14 +131,26 @@ def options(argv=None):
         parser.error("One photo does not tell how far the head is: add --center X Y Z or --distance LENGTH")
     if args.locate and args.distance:
         parser.error("--distance is for a folder; the distance to the head is worked out for photos")
+    edgar = args.model == "edgar"
+    args.method = "edgar" if edgar else "side_views"
+    args.ai_python = args.ai_python or str(ROOT / f"work/{args.method}/venv/bin/python")
     if args.side_views == "ai":
         if args.correct_cameras:
             parser.error("--correct-cameras works with real photos only")
         if not args.reuse_views and not Path(args.ai_python).is_file():
-            parser.error("Run methods/side_views/setup.sh first, or use --side-views real")
-        args.turn = args.turn or [[-45, 0], [45, 0]]
-    elif args.turn or args.reuse_views:
-        parser.error("--turn and --reuse-views need --side-views ai")
+            parser.error(f"Run methods/{args.method}/setup.sh first, or use --side-views real")
+        if edgar and args.start != 1:
+            parser.error("--start is for qwen and klein: edgar always works on the blurry view")
+        if args.real_share is not None and not 0 < args.real_share < 1:
+            parser.error("--real-share is a part between 0 and 1")
+        args.turn = args.turn or (AROUND if edgar else [[-45, 0], [45, 0]])
+        args.tries = args.tries or (1 if edgar else 2)
+        args.real_share = args.real_share or (0.33 if edgar else None)
+        args.views_from = args.views_from or ("photos" if edgar else "input")
+        if args.views_from not in ("input", "photos") and not Path(args.views_from).is_file():
+            parser.error(f"--views-from takes input, photos or a splat, and {args.views_from} is not found")
+    elif args.turn or args.reuse_views or args.views_from:
+        parser.error("--turn, --views-from and --reuse-views need --side-views ai")
     args.work_dir = Path(args.work_dir) if args.work_dir else Path(args.output).with_suffix("").with_name(
         Path(args.output).stem + "_work")
     return args
@@ -160,12 +186,13 @@ def find_cameras(args, splat):
 
 
 def run_editor(args, views, photo, out_dir):
-    subprocess.run([args.ai_python, str(ROOT / "methods/side_views/sharpen.py"), str(views), str(photo), str(out_dir),
-                    "--model", args.model, "--seeds", str(args.tries), "--start", str(args.start)], check=True)
+    painter = [] if args.method == "edgar" else ["--model", args.model, "--start", str(args.start)]
+    subprocess.run([args.ai_python, str(ROOT / f"methods/{args.method}/sharpen.py"), str(views), str(photo), str(out_dir),
+                    "--seeds", str(args.tries), *painter], check=True)
 
 
-def add_side_views(args, splat, distance):
-    """A set with the real photos and the AI views that kept the pose."""
+def add_side_views(args, shown, distance):
+    """A set with the real photos and the AI views that kept the pose, drawn from the splat that is `shown`."""
     from orbit_frames import film
     from pick_views import likeness_scorer, pick, table
     from side_views import turned
@@ -181,10 +208,11 @@ def add_side_views(args, splat, distance):
     info = json.loads((folder.parent / f"transforms_{folder.name}.json").read_text())
     first = info["frames"][args.use[0]]
     camera = np.array(first["transform_matrix"])
-    film(splat, views, [turned(camera, *turn, distance) for turn in args.turn],
+    film(shown, views, [turned(camera, *turn, distance) for turn in args.turn],
          first.get("camera_angle_x", info["camera_angle_x"]), info["w"])
     run_editor(args, views, folder.parent / first["file_path"], tries)
-    rows = pick(views, tries, folder, chosen, likeness_scorer(), args.use[0], also=args.use[1:])
+    rows = pick(views, tries, folder, chosen, likeness_scorer(), args.use[0], also=args.use[1:],
+                real_share=args.real_share)
     text = table(rows)
     (chosen / "tries.md").write_text(text + "\n")
     print(text)
@@ -204,16 +232,11 @@ def main(argv=None):
     if args.locate:
         args.photos = find_cameras(args, splat)
     photos = load_photos(args.photos)
-    photos = {**photos, **{k: photos[k][args.use] for k in ("color", "alpha", "viewmats", "Ks")}}
+    photos = {**photos, **{k: photos[k][args.use] for k in ("color", "alpha", "viewmats", "Ks", "share") if k in photos}}
     info = json.loads((args.photos.parent / f"transforms_{args.photos.name}.json").read_text())
     center, distance = head(photos, args.center or (None if args.distance else info.get("head")), args.distance)
     radius = args.radius or 1.2 * info.get("face_height", 0.2 / 1.2)
     print(f"{len(args.use)} real photo(s), {args.side_views} side views, head at {' '.join(f'{c:.3f}' for c in center)}")
-    if args.side_views == "ai":
-        photos = load_photos(add_side_views(args, splat, distance))
-    count = len(photos["color"])
-    rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
-
     orbit_dir = args.film
     if not orbit_dir:
         from orbit_frames import film, framing, orbit
@@ -222,11 +245,27 @@ def main(argv=None):
         middle, size = framing(original)
         orbit_dir, fov = args.work_dir / "film", math.radians(30)
         film(original, orbit_dir, orbit(middle, size / math.sin(fov / 2) * 1.02, 121, 2, -15, 45), fov, 256)
-    print(f"Refitting to {count} views, shape rate {rate:g}")
+    pairs = [load_pair(orbit_dir, size=args.resolution)]
     perceptual = perceptual_loss() if args.perceptual_weight else None
-    result = refine(splat, [load_pair(orbit_dir, size=args.resolution)], args.steps, 1.0, perceptual,
-                    args.perceptual_weight, photos=photos, correct_cameras=args.correct_cameras, shape_rate=rate)
-    save_ply(args.output, keep_changes_near(splat, result, center, radius))
+
+    def refit(photos):
+        count = len(photos["color"])
+        rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
+        print(f"Refitting to {count} views, shape rate {rate:g}")
+        result = refine(splat, pairs, args.steps, 1.0, perceptual, args.perceptual_weight, photos=photos,
+                        correct_cameras=args.correct_cameras, shape_rate=rate)
+        return keep_changes_near(splat, result, center, radius)
+
+    if args.side_views == "ai":
+        if args.reuse_views or args.views_from == "input":
+            shown = splat
+        elif args.views_from == "photos":
+            shown = refit(photos)
+            save_ply(args.work_dir / "photos_only.ply", shown)
+        else:
+            shown = load_ply(args.views_from)
+        photos = load_photos(add_side_views(args, shown, distance))
+    save_ply(args.output, refit(photos))
     print(f"Saved {args.output}")
 
 
