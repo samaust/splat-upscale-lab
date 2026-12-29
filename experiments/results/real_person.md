@@ -23,6 +23,7 @@ Measured on five frames that no version was made from, turned -33, -21, +1, +21 
 
 Two numbers are two runs. The last row compares each frame with the most similar of the three photos, so it is about the most that can be expected.
 
+- **Later:** [all ways to use one photo, and EDGAR with three](real_person_one_photo.md).
 - **It works on a real person.** The order is the same as with the computer-generated one: one photo with AI helps, three photos help more.
 - **More frames help a lot.** With a video there is no reason to stop at three. The frames for scoring lie between the eight, the nearest 4 to 8 frames away, so this score says little about other angles.
 - **AnchorSplat first, even though it lowers the score by itself.** Refitting the orbit splat directly gives streaks and double features. With eight photos the difference is small (0.920).

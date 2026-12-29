@@ -65,4 +65,10 @@ max_error=$MAX
 if [ -x "$root/work/side_views/venv/bin/python" ]; then
   sharpen one_upscaled anchorsplat --photos "${used[0]}"
 fi
+# Only for VERSIONS that name them: see experiments/real_person_one_photo.sh.
+sharpen one_photo anchorsplat --photos "${used[0]}" --side-views real
+sharpen one_edgar anchorsplat --photos "${used[0]}" --model edgar
+sharpen one_edgar_direct splat --photos "${used[0]}" --model edgar
+sharpen one_both anchorsplat --photos "${used[0]}" --model edgar --views-from "$out/one_upscaled.ply"
+sharpen three_edgar anchorsplat --photos "${used[@]}" --side-views ai --model edgar --views-from "$out/three_upscaled.ply"
 run tools/score_photos.py "$out/kept" "$out/comparison.jpg" --same "$out/used" "${splats[@]}" | tee "$out/scores.md"

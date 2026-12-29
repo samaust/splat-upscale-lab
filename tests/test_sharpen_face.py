@@ -227,6 +227,7 @@ def test_the_commands_in_the_readme_are_valid(tmp_path, monkeypatch):
     assert got["qwen.ply"] == ("ai", "qwen", "input", 1)
     assert got["qwen_edgar.ply"] == ("ai", "edgar", "qwen.ply", 1)
     assert got["three_photos.ply"] == ("real", None, None, 3)
+    assert got["three_edgar.ply"] == ("ai", "edgar", "photos", 3)
     assert got["two_photos.ply"] == ("ai", "qwen", "input", 2)
 
 
