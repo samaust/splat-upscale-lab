@@ -6,12 +6,13 @@
 #
 # The front, the sides and the back come from the video, everything above and below is the guess of MiniMax H3. Frames
 # from more than LOWEST degrees below are left out, because the video often cuts off the legs. VERSIONS=none saves time.
+# For someone who is visible down to the feet, LOWEST=-60 keeps the view from below as well.
 #   clips        fitted to the AI clips alone
 #   clips_video  then fitted to the whole video, which decides about all that it shows
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/methods/orbit_splat/config.sh"
-[ $# -ge 3 ] || { sed -n '2,12p' "$0"; exit 1; }
+[ $# -ge 3 ] || { sed -n '2,13p' "$0"; exit 1; }
 video="$(realpath "$1")"; out="$root/outputs/real/$2"; work="$root/work/real/$2"
 clips="$work/clips"; views="$work/clip_views"
 tools="$root/work/tools-venv/bin"; fit="$WORK_DIR/fit-venv/bin"
@@ -40,7 +41,7 @@ fi
 [ -f "$out/clips_raw.ply" ] || run tools/fit_clips.py "$views" "$out/clips_raw.ply"
 # Onto the four real frames, so that the cameras and movements that were found before also hold for this splat.
 [ -f "$out/clips.ply" ] || run tools/align_splat.py "$out/clips_raw.ply" "$work/four" "$out/clips.ply" --colours | tee "$out/clips_aligned.txt"
-[ -f "$out/clips_video.ply" ] || run tools/fit_video.py "$out/clips.ply" "$work/turn" "$work/camera.json" "$out/clips_video.ply" --sharp-start
+[ -f "$out/clips_video.ply" ] || run tools/fit_video.py "$out/clips.ply" "$work/turn" "$work/camera.json" "$out/clips_video.ply" --sharp-start --sharp-below "${LOWEST:-0}"
 
 # Each pair of splats is scored with its own movements, on the same frames that no fit has used.
 {

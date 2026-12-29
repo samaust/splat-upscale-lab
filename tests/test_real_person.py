@@ -119,3 +119,33 @@ def test_the_right_splat_scores_higher(tmp_path, monkeypatch, capsys):
     assert float(rows["right"][1]) > 0.99 > float(rows["wrong"][1])
     assert float(rows["right"][3]) > 30 > float(rows["wrong"][3])
     assert (tmp_path / "out.jpg").is_file()
+
+
+def test_a_video_loses_its_background(tmp_path):
+    import shutil
+
+    import cv2
+
+    h5py = pytest.importorskip("h5py")
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    sys.path.insert(0, str(ROOT / "methods/orbit_splat"))
+    import remove_background
+
+    mask = np.zeros((96, 128), np.uint8)
+    mask[20:80, 40:90] = 1
+    picture = np.where(mask[..., None] > 0, (40, 60, 200), (20, 160, 20)).astype(np.uint8)
+    video = cv2.VideoWriter(str(tmp_path / "in.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 25, (128, 96))
+    for _ in range(5):
+        video.write(picture)
+    video.release()
+    with h5py.File(tmp_path / "masks.hdf5", "w") as file:
+        file["masks"] = np.stack([mask] * 5)
+    remove_background.main([str(tmp_path / "in.mp4"), str(tmp_path / "out.mp4"), "--masks", str(tmp_path / "masks.hdf5")])
+    out = cv2.VideoCapture(str(tmp_path / "out.mp4"))
+    frames = [out.read()[1] for _ in range(5)]
+    assert not out.read()[0]
+    assert abs(frames[4][5:90:20, 5].astype(int) - 128).max() < 6  # the background is grey
+    assert abs(frames[4][50, 65].astype(int) - (40, 60, 200)).max() < 14
+    edge = frames[4][30:70, 34:46].astype(int)
+    assert (edge[..., 1] - edge[..., [0, 2]].max(-1)).max() < 25  # and does not shine green around the edge
