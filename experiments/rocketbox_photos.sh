@@ -13,7 +13,8 @@
 #   srgs         made anew by SRGS, which enlarges the photos with SwinIR and trusts them everywhere
 #   splatsure_*  made anew by SplatSuRe, with photos enlarged by SwinIR or by SeedVR2, one by one
 #   ..._all, small_only   the same program with the enlarged photos everywhere, or nowhere
-#   ceiling      fitted to the photos at 1024 pixels
+#   refit_true   low, refitted to the true photos at 1024 pixels: the most that a perfect upscaler could give
+#   ceiling      fitted to those true photos in one go
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 name="${1:-Male_Adult_13}"
@@ -54,7 +55,7 @@ done
 [ -f "$out/low.ply" ] || python tools/fit_splat.py "$photos" "$out/low.ply" --set frames --close-ups
 [ -f "$out/ceiling.ply" ] || python tools/fit_splat.py "$data" "$out/ceiling.ply" --set mixed --close-ups
 [ -f "$out/anchorsplat.ply" ] || methods/anchorsplat/upscale.sh "$out/low.ply" "$out/anchorsplat.ply" 20x
-for kind in bicubic swinir seedvr2; do
+for kind in bicubic swinir seedvr2 true; do
   [ -f "$out/refit_$kind.ply" ] ||
     python tools/refine_splat.py "$out/low.ply" "$out/refit_$kind.ply" "$photos=$photos/$kind"
 done
@@ -67,7 +68,7 @@ done
 
 splats=()
 for splat in low anchorsplat refit_bicubic refit_swinir refit_seedvr2 small_only srgs splatsure_swinir splatsure_swinir_all \
-  splatsure_seedvr2 splatsure_seedvr2_all ceiling; do splats+=("$splat=$out/$splat.ply"); done
+  splatsure_seedvr2 splatsure_seedvr2_all ceiling refit_true; do splats+=("$splat=$out/$splat.ply"); done
 python tools/compare_splats.py "$data" "$out/comparison" "${splats[@]}"
 extra=()
 [ -f "$root/work/rocketbox-renders/$other/transforms_face.json" ] && extra=(--other "$root/work/rocketbox-renders/$other")

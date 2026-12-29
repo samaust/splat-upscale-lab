@@ -10,6 +10,7 @@ that is the default. On photos reduced by averaging (--shrink average), SwinIR d
   frames/, transforms_frames.json, video.mkv   like orbit_frames.py, for upscalers and for refine_splat.py
   colmap/images, colmap/sparse/0               on white, with the same starting points as fit_splat.py uses,
                                                for programs made from the original 3DGS code
+  true/                                        the photos at full size on white: what a perfect upscaler would give
 `add` puts enlarged versions of the frames next to them, as colmap/images_NAME.
 
 The original 3DGS code keeps every eighth photo for its own test, and some programs need such photos to run at all.
@@ -99,6 +100,7 @@ def make(data, out_dir, name, size, points=10_000, average=False):
         raise ValueError("The photos must all have the same zoom")
     (out_dir / "frames").mkdir(parents=True, exist_ok=True)
     (out_dir / "on_white").mkdir(exist_ok=True)
+    (out_dir / "true").mkdir(exist_ok=True)
     video = imageio_ffmpeg.write_frames(str(out_dir / "video.mkv"), (size, size), fps=25, codec="ffv1", quality=None,
                                         pix_fmt_out="bgr0", macro_block_size=1)
     video.send(None)
@@ -111,6 +113,8 @@ def make(data, out_dir, name, size, points=10_000, average=False):
         white = np.ascontiguousarray(((color + 1 - alpha).clip(0, 1) * 255).round().astype(np.uint8))
         Image.fromarray(white).save(out_dir / f"on_white/{i:04d}.png")
         video.send(white)
+        photo = Image.open(Path(data) / info["frames"][i]["file_path"]).convert("RGBA")
+        Image.alpha_composite(Image.new("RGBA", photo.size, "white"), photo).convert("RGB").save(out_dir / f"true/{i:04d}.png")
         frames.append({"file_path": f"frames/{i:04d}.png", "transform_matrix": info["frames"][i]["transform_matrix"]})
     video.close()
     (out_dir / "transforms_frames.json").write_text(

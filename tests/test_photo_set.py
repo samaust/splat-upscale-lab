@@ -106,6 +106,7 @@ def test_photos_are_reduced_like_the_upscalers_expect(photos):
     white.alpha_composite(large)
     wanted = np.asarray(white.convert("RGB").resize((32, 32), Image.BICUBIC)).astype(int)
     assert abs(np.asarray(Image.open(out / "on_white/0000.png")) - wanted).max() <= 2
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "true/0000.png")), np.asarray(white.convert("RGB")))
 
 
 def test_close_ups_do_not_cut_off_the_starting_points(photos):
