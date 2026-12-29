@@ -62,8 +62,11 @@ def scene_scale(viewmats):
 class Trainer:
     """Optimizes a splat with the original 3DGS learning rates and rules for adding Gaussians."""
 
-    def __init__(self, splat, steps, scale, shape_rate=1.0):
-        """shape_rate below 1 slows down everything but the base colour; 0 freezes it."""
+    def __init__(self, splat, steps, scale, shape_rate=1.0, grow_steps=None):
+        """shape_rate below 1 slows down everything but the base colour; 0 freezes it.
+
+        Gaussians are added during the first half, or the first grow_steps if that is shorter.
+        """
         from gsplat import DefaultStrategy
 
         self.splat = torch.nn.ParameterDict({k: v.detach().clone() for k, v in splat.items()})
@@ -74,7 +77,7 @@ class Trainer:
             k: torch.optim.Adam([{"params": self.splat[k], "lr": lr, "name": k}], eps=1e-15) for k, lr in rates.items()
         }
         self.decay = torch.optim.lr_scheduler.ExponentialLR(self.optimizers["means"], gamma=0.01 ** (1 / steps))
-        self.strategy = DefaultStrategy(refine_stop_iter=steps // 2)
+        self.strategy = DefaultStrategy(refine_stop_iter=min(steps // 2, grow_steps or steps))
         self.strategy.check_sanity(self.splat, self.optimizers)
         self.state = self.strategy.initialize_state(scene_scale=scale)
         self.steps, self.done, self.start = steps, 0, time.time()
