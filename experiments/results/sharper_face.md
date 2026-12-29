@@ -32,13 +32,13 @@ In a video that shows someone from head to toe, the face has few pixels: 90 in h
 | `clips_video_sharp`: heads enlarged with AI | 0.907 | 29.0 | 29.5 | 28.8 | 0.048 | 0.049 | 0.059 |
 
 - **Both are cleaner by eye**, also from above and below: no more stray hairs around the head, one nose instead of nearly two from below, a cleaner mouth and ear. The body is unchanged.
-- **AI adds little here**: a sharper outline and beard stubble. The eyes stay soft. The likeness is a bit lower, and nobody can check whether the new detail is his. This video is softer than a clean 4K one that was shrunk, so there is less for the upscaler to hold on to.
+- **AI adds little here**: a sharper outline and beard stubble. The eyes stay soft. The likeness is 0.027 lower, which may be chance, and nobody can check whether the new detail is his. This video is softer than a clean 4K one that was shrunk, so there is less for the upscaler to hold on to.
 - **Without AI is the safer choice for him**, and with AI the one that looks a little sharper.
 
 These scores need `--finer 4`: the splat is drawn 4 x 4 times finer and averaged. Drawn straight at the size of the video, thin Gaussians get hard edges, and the likeness of the last row was only 0.890.
 
 ## In short
 
-Always enlarge the heads (`PLAIN=1`), it costs 10 minutes. Trust the version with AI if the video is clean, and compare the two if it is not. One person was tested each way, and each version was fitted once. The scores of the same splat differ by about 0.01 in likeness between runs of the whole way.
+Always enlarge the heads (`PLAIN=1`), it costs 10 minutes. Trust the version with AI if the video is clean, and compare the two if it is not. One person was tested each way, and each version was fitted once. Three runs of the full way gave this man a likeness of 0.912, 0.908 and 0.942 (without `--finer 4`), so a difference of 0.03 can be chance.
 
 One version takes about 11 minutes on an A40, plus 5 for the upscaler.
