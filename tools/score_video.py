@@ -10,6 +10,7 @@ first frame, from all sides. FRAMES may also be other pictures of the same momen
 as data/rocketbox/turning.py makes them, or the same frames in a larger size than those that were fitted.
 A splat with finer detail than the frames needs --finer 4: it is then drawn with 4 x 4 times as many pixels and
 averaged, as a camera does. Drawn straight at the small size, thin Gaussians flicker and edges get hard.
+With --whole, the scores cover the whole person instead of the head, without the likeness.
 """
 import argparse
 
@@ -18,7 +19,7 @@ import torch
 from compare_splats import label, lpips_metric, to_image
 from PIL import Image
 from splats import DEVICE, load_ply
-from turning import Frames, View, align, between, head_views, load_motion
+from turning import Frames, View, align, averaged, between, head_views, load_motion
 
 GROUPS = {"front": (0, 50), "side": (50, 115), "back": (115, 181), "above": None}
 ABOVE = 25  # degrees higher than the camera of the first frame
@@ -30,11 +31,6 @@ def group_of(turn, height=0):
         return "above"
     away = abs((turn + 180) % 360 - 180)
     return next(name for name, (low, high) in list(GROUPS.items())[:3] if low <= away < high)
-
-
-def averaged(picture, finer):
-    """(H, W, C) with finer x finer pixels made into one."""
-    return picture if finer == 1 else torch.nn.functional.avg_pool2d(picture.permute(2, 0, 1)[None], finer)[0].permute(1, 2, 0)
 
 
 def table(rows):
@@ -61,6 +57,7 @@ def main(argv=None):
     parser.add_argument("splats", nargs="+", metavar="NAME=PLY")
     parser.add_argument("--height", type=int, default=800, help="of the picture of the head, in pixels")
     parser.add_argument("--finer", type=int, default=1, help="draw with finer pixels and average them")
+    parser.add_argument("--whole", action="store_true", help="score the whole person, not only the head")
     args = parser.parse_args(argv)
     from facenet_pytorch import InceptionResnetV1
     from locate_photos import FaceFinder, to_bytes
@@ -80,6 +77,8 @@ def main(argv=None):
     ways, poses = zip(*known)
     head, near = (head_views(camera, person, motion["head"], ways, poses, frames.size, h) for h in (args.height, 200))
     small = [[View(camera, frames.box(), 270)] * len(frames), near]
+    if args.whole:
+        head = [View(camera, frames.box(), args.height)] * len(frames)
     parts = [p.float() / 255 for p in frames.cut([*small, head])]
     white = torch.ones(3, device=DEVICE)
 
@@ -91,7 +90,7 @@ def main(argv=None):
     truths, boxes = [], []
     for target in parts[2]:
         truth = target[..., :3] + 1 - target[..., 3:]
-        marks = faces.find(to_bytes(truth.cpu().numpy()))
+        marks = None if args.whole else faces.find(to_bytes(truth.cpu().numpy()))
         box = None
         if marks is not None:  # a square around the face
             low, high = marks.min(0), marks.max(0)
@@ -106,7 +105,8 @@ def main(argv=None):
         for i, truth in enumerate(truths):
             way, pose = ways[i], poses[i]
             pose, _ = align(splat, person, way, pose, [(v[i], p[i]) for v, p in zip(small, parts)], blurs=(0.025, 0))
-            pose, _ = align(splat, person, way, pose, [(small[0][i], parts[0][i]), (head[i], parts[2][i])], blurs=(0,))
+            other = int(args.whole)  # the finest pictures of both the body and the head
+            pose, _ = align(splat, person, way, pose, [(small[other][i], parts[other][i]), (head[i], parts[2][i])], blurs=(0,))
             with torch.no_grad():
                 drawn = averaged(head[i].wider(0, 0, args.finer).draw(splat, person, way, pose, white)[0].clamp(0, 1), args.finer)
                 group = group_of(way[0].item() + torch.rad2deg(pose[8]).item(), way[1].item())

@@ -4,7 +4,7 @@
 #   experiments/sharper_face_check.sh VIDEO NAME [HEIGHT]
 # HEIGHT is that of the shrunk video, 720 by default. For the video in experiments/results/real_person.md, the face is
 # then about 90 pixels high, as in experiments/results/full_body.md. Needs the setup of real_person_video.sh and
-# methods/video_upscale/setup.sh, but no HF_TOKEN.
+# methods/video_upscale/setup.sh, but no HF_TOKEN. PLAIN=1 and FINER=4 add versions, see experiments/sharper_face.sh.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ $# -ge 2 ] || { sed -n '2,8p' "$0"; exit 1; }

@@ -20,6 +20,9 @@ A START that is sharp all around, e.g. from experiments/real_person_orbits.sh, n
 from more than 25 degrees above, where the video does not decide, is held to sharp pictures of START, also of the head.
 --sharp-below -60 does the same for the view from 25 to 60 degrees below, if START is good there.
 
+--finer 4 draws the splat with 4 x 4 times as many pixels as the frames, and averages them to compare. Many frames
+together hold more detail than each one alone, and this brings it out without AI, on the whole person.
+
 --sharp-heads takes enlarged pictures of the head from sharp_heads.py, for a face with few pixels.
 
 Frames marked as kept are not used. The motion is saved beside the output, for score_video.py.
@@ -155,6 +158,7 @@ def main(argv=None):
     parser.add_argument("--sharp-start", action="store_true", help="START is sharp all around: keep its view from above")
     parser.add_argument("--sharp-below", type=float, default=0, metavar="DEGREES", help="with --sharp-start: also from below, e.g. -60")
     parser.add_argument("--sharp-heads", metavar="FOLDER", help="enlarged pictures of the head, from sharp_heads.py")
+    parser.add_argument("--finer", type=int, default=1, help="draw this many times finer than the frames, e.g. 4 for a small video")
     parser.add_argument("--film", help="pictures of the start splat from orbit_frames.py (default: made here)")
     args = parser.parse_args(argv)
 
@@ -191,6 +195,9 @@ def main(argv=None):
     if sharp:  # the positions are still found with the video itself
         parts = [sharp.cut(near[1][i], frames.rows[i]["frame"], frames.read(i)) for i in range(len(frames))]
         cuts[3] = torch.from_numpy((np.stack(parts) * 255).round().clip(0, 255).astype(np.uint8)).to(DEVICE)
+    if args.finer > 1:  # also to find the positions, as thin Gaussians flicker when they are drawn small
+        middle_view, body, *near = [[v.drawn_finer(args.finer) for v in views] for views in (middle_view, body, *near)]
+        print(f"The body is drawn {body[0].finer} times finer than the frames, the head {near[1][0].finer} times")
     coarse, coarse_cuts = (middle_view, near[0]), (cuts[1], cuts[2])
     ways, poses, error = place_frames(splat, person, ways, poses, coarse, coarse_cuts)
     ahead = torch.rad2deg(poses[:, 8])
