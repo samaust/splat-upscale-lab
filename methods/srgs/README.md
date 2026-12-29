@@ -19,11 +19,12 @@ methods/srgs/train.sh photos output.ply
 
 ## Status
 
-Written, and the photo format and SwinIR were tested with the real code on a CPU. **Not yet run on a GPU**, so there are no results.
+Installed and run on an RTX A5000 with CUDA 11.8 on 2026-12-29. On [120 small photos of a Rocketbox man](../../experiments/results/rocketbox_photos.md) it is good on the face. On the body it is no better than a fit without any AI.
 
 ## Things to watch
 
-- **The published code is not the whole paper.** The paper also checks the splat against the original small photos. In the code that part is switched off, so the enlarged photos are trusted completely. It is run as published here. `tools/refine_splat.py` does check both, and stands next to it in the experiment.
+- **The published code is not the whole paper.** The paper also checks the splat against the original small photos. In the code that part is switched off, so the enlarged photos are trusted completely. It is run as published here. `tools/fit_splat.py --enlarged` does check both, and stands next to it in the experiment.
+- **SwinIR draws dark lines around the subject if the photos were not reduced with bicubic interpolation.** `tools/photo_set.py` does that.
 - It trains on a white background, so faint white Gaussians around a person can go unnoticed. They show on another background.
 - Its reader for Blender-style data is broken, so `tools/photo_set.py` writes COLMAP files.
 

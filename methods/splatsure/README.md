@@ -26,12 +26,13 @@ methods/splatsure/train.sh photos swinir output.ply
 
 ## Status
 
-Written, and the photo format was tested with the real reader. **Not yet run on a GPU**, so there are no results.
+Installed and run on an RTX A5000 with CUDA 11.8 on 2026-12-29. On [120 small photos of a Rocketbox man](../../experiments/results/rocketbox_photos.md) it is the best of the AI methods. But without the enlarged photos (`USE=none`) it is almost as good, so most of the gain is not from AI.
 
 ## Things to watch
 
 - The authors enlarge with StableSR. Any upscaler works; SwinIR is careful and SeedVR2 bolder.
-- The threshold for "nearer" is 1.1, as in the authors' script. The program's own default is 1.7.
+- The threshold for "nearer" is 1.1, as in the authors' script. The program's own default is 1.7. Around one person almost everything passes 1.1, so the AI is hardly used. In the test, 1.7 gave the same result.
+- Compiling needs a lot of memory. If the compiler is killed, close other jobs or set `MAX_JOBS=2`, and run the setup again.
 - It trains on a white background, so faint white Gaussians around a person can go unnoticed. They show on another background.
 
 ## Licence

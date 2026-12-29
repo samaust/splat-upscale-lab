@@ -11,8 +11,11 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
 | [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Works: complete from above, but the face stays soft. With a video, it adds the top that the video does not show |
 | [EDGAR](methods/edgar): repairs views from all around the front | the splat and 1 photo | Works: the sides are clean and the person stays the same, softer than Qwen's. Cleanest after Qwen |
-| [SplatSuRe](methods/splatsure): AI detail only where no nearer photo exists | the original photos | Written, not yet run |
-| [SRGS](methods/srgs): enlarges every photo, the simplest of its kind | the original photos | Written, not yet run |
+| [SplatSuRe](methods/splatsure): AI detail only where no nearer photo exists | the original photos | Works: the best AI method with photos, but almost as good without its AI |
+| [SRGS](methods/srgs): enlarges every photo, the simplest of its kind | the original photos | Works: good face, body no better than without AI |
+| [Drawing large while fitting](experiments/results/rocketbox_photos.md), without AI | the original photos | Works: as good as the AI methods with 120 photos, in 9 minutes |
+
+**If you have the photos that the splat was made from, use them:** fit a new splat with `tools/fit_splat.py --draw-size` ([command and results](experiments/results/rocketbox_photos.md)). In the test that did far more than AnchorSplat, which has only the splat. The rest is for when they are gone, or show too little.
 
 Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [one photo with EDGAR](experiments/results/rocketbox_edgar.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
 
@@ -22,7 +25,7 @@ From four pictures and AI clips: [one orbit and four clips over and under](exper
 
 ## Next steps
 
-1. **SRGS and SplatSuRe.** Both enlarge the original photos and fit a new splat. [SplatSuRe](methods/splatsure) adds AI detail only where no nearer photo exists. `experiments/rocketbox_photos.sh` compares both with simpler ways, on 120 small photos from three distances. Not yet run.
+1. **Drawing large on real footage.** It needs no AI and did best on made-up photos ([results](experiments/results/rocketbox_photos.md)). Does it also make the fit to a [whole video](experiments/results/turning_video.md) sharper, with real noise and small camera errors?
 2. **A fair scoreboard.** The scores against the truth come from one character, or two for EDGAR, and mostly from one run each. More characters, a splat made by AI, repeated runs, and one table with every method.
 3. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best.
 
@@ -178,7 +181,8 @@ This takes about 15 minutes after the installs, on an RTX A5000.
 | Script | Use |
 | --- | --- |
 | `tools/splat_stats.py` | Gaussian count, size and opacity of one or more `.ply` files (no GPU needed) |
-| `tools/fit_splat.py` | Fit a splat to rendered views, at full or reduced resolution |
+| `tools/fit_splat.py` | Fit a splat to photos with known cameras: at their size, drawn larger for more detail, or with enlarged photos |
+| `tools/photo_set.py` | Reduce photos and write them in the formats that upscalers and 3DGS programs read |
 | `tools/compare_splats.py` | Score splats against true renders, with side-by-side pictures |
 | `tools/turntable.py` | Side-by-side turntable video |
 | `tools/adjust_splat.py` | Fill gaps or remove faint Gaussians, without AI |
