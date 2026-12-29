@@ -27,6 +27,8 @@ Use the Python from `work/tools-venv`. `experiments/rocketbox_video.sh` runs bot
 
 Works on an A40 with CUDA 11.8 (2026-12-24). SeedVR2 3B takes about 3 minutes for 121 frames at 1024 px, and a refit takes another 3. [Results on Rocketbox](../../experiments/results/rocketbox_video.md): the sharpest looking face so far, but a less faithful one than AnchorSplat's.
 
+It also enlarges the head in a small video of a real person: [scored against a 4K original](../../experiments/results/sharper_face.md), most of the detail that it adds is true.
+
 ## Things to watch
 
 - **Film small.** SeedVR2 restores a small picture boldly, but leaves a large blurry one mostly blurry, and over-sharpens one that is already clean. 256 px for a full body worked best here.

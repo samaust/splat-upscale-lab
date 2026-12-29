@@ -36,4 +36,4 @@ The dataset comes with outlines. Those that BiRefNet finds were slightly better:
 
 ## Limits
 
-One man and one set of clips. His face is only 90 pixels high in the video, against 280 for the first person, and it is softer. The top, the soles and everything else that the video does not show are guesses. The whole way took 1 hour 35 minutes on an A40, after 6 minutes of installing.
+One man and one set of clips. His face is only 90 pixels high in the video, against 280 for the first person, and it is softer. [Enlarging the heads first](sharper_face.md) helps a little. The top, the soles and everything else that the video does not show are guesses. The whole way took 1 hour 35 minutes on an A40, after 6 minutes of installing.

@@ -214,10 +214,13 @@ def head_boxes(camera, person, head, ways, poses, size):
     return boxes
 
 
-def head_views(camera, person, head, ways, poses, size, height):
-    """Views of the head in each frame, all with this many pixels or as many as the largest one has."""
+def head_views(camera, person, head, ways, poses, size, height, finer=1):
+    """Views of the head in each frame, all with this many pixels or as many as the largest one has.
+
+    `finer` is for pictures that have more pixels than the video.
+    """
     boxes = head_boxes(camera, person, head, ways, poses, size)
-    height = min(height, max(b[3] - b[1] for b in boxes))
+    height = min(height, round(finer * max(b[3] - b[1] for b in boxes)))
     return [View(camera, box, height, round(1.15 * height)) for box in boxes]
 
 

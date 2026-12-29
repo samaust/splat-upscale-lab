@@ -158,6 +158,7 @@ def test_scores_are_grouped_by_side():
     assert [score_video.group_of(t) for t in (0, 345, 90, 270, 180, -170)] == ["front", "front", "side", "side", "back", "back"]
     assert score_video.group_of(180, 40) == "above" and score_video.group_of(0, 10) == "front"
     rows = [{"name": "a", "group": g, "likeness": like, "psnr": 20.0, "lpips": 0.1} for g, like in (("front", 0.9), ("back", None))]
+    assert score_video.averaged(torch.arange(16.0).reshape(4, 4, 1), 2)[..., 0].tolist() == [[2.5, 4.5], [10.5, 12.5]]
     assert score_video.table(rows).splitlines()[-1] == "| a | 0.900 | 20.0 | 20.0 | 0.100 | 0.100 |"
 
 

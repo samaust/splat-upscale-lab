@@ -7,7 +7,9 @@ the body and the head in each kept frame starts between those of the frames arou
 splat on its own, so that no splat has an advantage. Scores cover the head. Likeness is the agreement of a face
 recognition model, only for frames that show the face. "Above" are frames from more than 25 degrees higher than the
 first frame, from all sides. FRAMES may also be other pictures of the same moment, with a known "movement" for each,
-as data/rocketbox/turning.py makes them.
+as data/rocketbox/turning.py makes them, or the same frames in a larger size than those that were fitted.
+A splat with finer detail than the frames needs --finer 4: it is then drawn with 4 x 4 times as many pixels and
+averaged, as a camera does. Drawn straight at the small size, thin Gaussians flicker and edges get hard.
 """
 import argparse
 
@@ -28,6 +30,11 @@ def group_of(turn, height=0):
         return "above"
     away = abs((turn + 180) % 360 - 180)
     return next(name for name, (low, high) in list(GROUPS.items())[:3] if low <= away < high)
+
+
+def averaged(picture, finer):
+    """(H, W, C) with finer x finer pixels made into one."""
+    return picture if finer == 1 else torch.nn.functional.avg_pool2d(picture.permute(2, 0, 1)[None], finer)[0].permute(1, 2, 0)
 
 
 def table(rows):
@@ -53,6 +60,7 @@ def main(argv=None):
     parser.add_argument("picture")
     parser.add_argument("splats", nargs="+", metavar="NAME=PLY")
     parser.add_argument("--height", type=int, default=800, help="of the picture of the head, in pixels")
+    parser.add_argument("--finer", type=int, default=1, help="draw with finer pixels and average them")
     args = parser.parse_args(argv)
     from facenet_pytorch import InceptionResnetV1
     from locate_photos import FaceFinder, to_bytes
@@ -60,8 +68,10 @@ def main(argv=None):
     motion, frames = load_motion(args.motion), Frames(args.frames, kept=True)
     if not len(frames):
         raise SystemExit(f"{args.frames} has no kept frames")
-    if frames.size != list(motion["camera"]["size"]):
+    larger = [a / b for a, b in zip(frames.size, motion["camera"]["size"])]
+    if abs(larger[0] / larger[1] - 1) > 0.002:
         raise SystemExit(f"The frames have {frames.size} pixels, the camera {motion['camera']['size']}")
+    motion["camera"] = {**motion["camera"], "size": frames.size, "focal": motion["camera"]["focal"] * larger[0]}
     faces, perceptual = FaceFinder(), lpips_metric()
     model = InceptionResnetV1(pretrained="vggface2").eval().to(DEVICE)
     camera, person = motion["camera"], motion["person"]
@@ -98,7 +108,7 @@ def main(argv=None):
             pose, _ = align(splat, person, way, pose, [(v[i], p[i]) for v, p in zip(small, parts)], blurs=(0.025, 0))
             pose, _ = align(splat, person, way, pose, [(small[0][i], parts[0][i]), (head[i], parts[2][i])], blurs=(0,))
             with torch.no_grad():
-                drawn = head[i].draw(splat, person, way, pose, white)[0].clamp(0, 1)
+                drawn = averaged(head[i].wider(0, 0, args.finer).draw(splat, person, way, pose, white)[0].clamp(0, 1), args.finer)
                 group = group_of(way[0].item() + torch.rad2deg(pose[8]).item(), way[1].item())
                 likeness = None
                 if boxes[i] and group == "front":
