@@ -3,6 +3,7 @@ import importlib.util
 import json
 import math
 import os
+import shlex
 import shutil
 import sys
 import types
@@ -213,3 +214,26 @@ def test_a_folder_can_state_the_head_and_a_zoom_per_photo(scene):
     frames = [{**f, "camera_angle_x": info["camera_angle_x"]} for f in info["frames"]]
     cameras.write_text(json.dumps({**info, "camera_angle_x": 1.0, "head": [0, 0, 0], "face_height": 1, "frames": frames}))
     assert error(run("--use", "0", "--shape-rate", "1")) < 0.8 * before
+
+
+def test_the_commands_in_the_readme_are_valid(tmp_path, monkeypatch):
+    text = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    commands = [shlex.split(line) for line in text.splitlines() if line.startswith("python tools/sharpen_face.py ")]
+    ways = {c[3]: sharpen_face_options(c, tmp_path, monkeypatch) for c in commands}
+    got = {name: (w.side_views, w.model if w.side_views == "ai" else None, w.views_from, len(w.photos))
+           for name, w in ways.items()}
+    assert got["one_photo.ply"] == ("real", None, None, 1)
+    assert got["edgar.ply"] == ("ai", "edgar", "photos", 1)
+    assert got["qwen.ply"] == ("ai", "qwen", "input", 1)
+    assert got["qwen_edgar.ply"] == ("ai", "edgar", "qwen.ply", 1)
+    assert got["three_photos.ply"] == ("real", None, None, 3)
+    assert got["two_photos.ply"] == ("ai", "qwen", "input", 2)
+
+
+def sharpen_face_options(command, folder, monkeypatch):
+    """What the tool makes of a command, with empty stand-ins for all the files that it names."""
+    monkeypatch.chdir(folder)
+    (folder / "frames").mkdir(exist_ok=True)
+    for name in ("front.jpg", "left.jpg", "right.jpg", "finer.ply", "person.ply", "qwen.ply", "frames/*.png"):
+        (folder / name).touch()
+    return sharpen_face.options([*command[2:], "--ai-python", sys.executable])
