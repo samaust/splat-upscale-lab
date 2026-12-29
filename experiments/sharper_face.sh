@@ -36,12 +36,13 @@ if [ -n "${PLAIN:-}" ]; then
 fi
 version "${base}_sharp" "$heads"
 
+finer=(--finer 4)  # these splats have more detail than the frames
 if [ $# -ge 3 ]; then
-  truth="$work/truth"
+  truth="$work/truth"; finer=()
   first="$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[0]['frame'])" "$work/shots/frames.json")"
   kept="$(python3 -c "import json, sys; print(*(r['frame'] for r in json.load(open(sys.argv[1]))['frames'] if r['kept']))" "$work/turn/frames.json")"
   [ -f "$truth/frames.json" ] || run tools/video_frames.py "$(realpath "$3")" "$truth" --first "$first" --keep $kept --every 100000
   cut_out "$truth"
 fi
 # All with the movements of the first fit, which none of the enlarged heads has touched.
-run tools/score_video.py "$out/$base.json" "$truth" "$out/sharp_frames.jpg" "${splats[@]}" | tee "$out/sharp_scores.md"
+run tools/score_video.py "$out/$base.json" "$truth" "$out/sharp_frames.jpg" "${splats[@]}" "${finer[@]}" | tee "$out/sharp_scores.md"
