@@ -5,8 +5,8 @@
 # First EDGAR's pictures alone are compared with the truth, from the places of the seven other close-ups. Then splats
 # are refitted to its views from all around the front, and scored together with the same photo without AI (`front`),
 # with Qwen's two side views (`qwen`, if methods/side_views/setup.sh was run) and with three real photos (`real`).
-# EDGAR repairs drawings of `front` (`edgar`), of the splat before the photo (`edgar_input`), or of a refit to three
-# real photos (`edgar_real`).
+# EDGAR repairs drawings of `front` (`edgar`), of the splat before the photo (`edgar_input`), of a refit to three
+# real photos (`edgar_real`), or of `qwen` (`both`).
 # Optional: REPEATS=2, how often to make each main version, to see how much is chance. PICTURES=0 skips the first part.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,7 +52,10 @@ for ((i = 1; i <= ${REPEATS:-1}; i++)); do
   sharpen "real$last" anchorsplat_20x --use 0 1 2
 done
 sharpen edgar_real anchorsplat_20x --use 0 1 2 --side-views ai --model edgar  # does it add to three real photos?
-[ ! -x "$root/work/side_views/venv/bin/python" ] || sharpen qwen anchorsplat_20x --use 0 --model qwen
+if [ -x "$root/work/side_views/venv/bin/python" ]; then
+  sharpen qwen anchorsplat_20x --use 0 --model qwen
+  sharpen both anchorsplat_20x --use 0 --model edgar --views-from "$work/qwen.ply"  # EDGAR repairs what Qwen leaves
+fi
 [ "${PICTURES:-1}" = 0 ] || for start in "$out/low_filled.ply" "$out/anchorsplat_20x.ply" "$work/front.ply"; do pictures "$start"; done
 
 python tools/compare_splats.py "$data" "$work/comparison" "${splats[@]}"

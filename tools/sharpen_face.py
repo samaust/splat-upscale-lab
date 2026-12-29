@@ -18,7 +18,7 @@ size instead, on a transparent or white background. Their cameras are in transfo
 beside it, in the NeRF/Blender convention. Z is up, and lengths are in the splat's units, here metres.
 
 AI side views need methods/side_views/setup.sh and a GPU with 48 GB. With --model edgar they need
-methods/edgar/setup.sh instead, a far smaller GPU, and come from 26 angles instead of 2. Look at
+methods/edgar/setup.sh instead, a GPU with 16 GB, and come from 26 angles instead of 2. Look at
 WORK_DIR/chosen/tries.jpg before trusting them: the sides are a guess. The splat outside --radius around the
 head is not changed.
 """
