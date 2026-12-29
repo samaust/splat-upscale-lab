@@ -9,6 +9,7 @@ original ones. ORBIT alone only asks for the second. That keeps colours, outline
 drifting. --photos adds real close-ups with known or roughly known cameras.
 """
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -40,11 +41,16 @@ def enlarged_camera(views, size):
 
 
 def load_photos(folder, count=None):
-    """The first `count` pictures of a rendered set, e.g. DATA/closeup with DATA/transforms_closeup.json."""
+    """The first `count` pictures of a rendered set, e.g. DATA/closeup with DATA/transforms_closeup.json.
+
+    A "share" for each picture in that file sets how often it is used. Without it, all count the same.
+    """
     folder = Path(folder)
     views = load_views(folder.parent, folder.name)
     count = count or len(views["color"])
-    return {**views, **{k: views[k][:count] for k in ("color", "alpha", "viewmats", "Ks")}}
+    views = {**views, **{k: views[k][:count] for k in ("color", "alpha", "viewmats", "Ks")}}
+    shares = [f.get("share") for f in json.loads((folder.parent / f"transforms_{folder.name}.json").read_text())["frames"]]
+    return {**views, "share": torch.tensor(shares[:count])} if all(shares) else views
 
 
 class CameraCorrection(torch.nn.Module):
@@ -90,7 +96,7 @@ def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual
 
     for _ in range(steps):
         if photos and torch.rand(()).item() < photo_share:
-            i = torch.randint(len(photos["viewmats"]), ()).item()
+            i = (torch.multinomial(photos["share"], 1) if "share" in photos else torch.randint(len(photos["viewmats"]), ())).item()
             viewmat = cameras(i) if cameras else photos["viewmats"][i]
             image, _ = trainer.draw(viewmat, photos["Ks"][i], photos["size"], white)
             loss = sharpness_loss(image, photos["color"][i] + 1 - photos["alpha"][i])

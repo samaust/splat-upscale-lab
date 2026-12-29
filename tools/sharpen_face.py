@@ -17,8 +17,10 @@ see if it is right. For photos with known cameras, --photos takes a folder of sq
 size instead, on a transparent or white background. Their cameras are in transforms_<folder name>.json
 beside it, in the NeRF/Blender convention. Z is up, and lengths are in the splat's units, here metres.
 
-AI side views need methods/side_views/setup.sh and a GPU with 48 GB. Look at WORK_DIR/chosen/tries.jpg
-before trusting them: the sides are a guess. The splat outside --radius around the head is not changed.
+AI side views need methods/side_views/setup.sh and a GPU with 48 GB. With --model edgar they need
+methods/edgar/setup.sh instead, a far smaller GPU, and come from 26 angles instead of 2. Look at
+WORK_DIR/chosen/tries.jpg before trusting them: the sides are a guess. The splat outside --radius around the
+head is not changed.
 """
 import argparse
 import json
@@ -33,6 +35,8 @@ from refine_splat import keep_changes_near, load_pair, load_photos, looked_at, p
 from splats import load_ply, save_ply
 
 ROOT = Path(__file__).resolve().parents[1]
+# EDGAR repairs a view in under a second and holds the pose, so it can cover the whole front of the head.
+AROUND = [[turn, tilt] for tilt in (0, 15, -15) for turn in range(-60, 61, 15) if turn or tilt]
 
 
 def options(argv=None):
@@ -66,13 +70,18 @@ def options(argv=None):
     group = parser.add_argument_group("AI side views")
     group.add_argument("--turn", type=float, nargs=2, action="append", metavar=("DEGREES", "TILT"),
                        help="a view to add, as degrees around and up from the first photo; repeat for more. A positive "
-                            "turn goes to the right of someone facing the person (default: -45 0 and 45 0)")
-    group.add_argument("--model", choices=("qwen", "klein"), default="qwen")
-    group.add_argument("--tries", type=int, default=2, help="pictures per view; the best one is kept")
+                            "turn goes to the right of someone facing the person (default: -45 0 and 45 0; for edgar, "
+                            "every 15 degrees up to 60 to each side and 15 up and down)")
+    group.add_argument("--model", choices=("qwen", "klein", "edgar"), default="qwen",
+                       help="qwen and klein paint a new picture, edgar repairs the blurry one")
+    group.add_argument("--tries", type=int, help="pictures per view; the best one is kept (default: 2, for edgar 1)")
+    group.add_argument("--real-share", type=float, metavar="PART",
+                       help="part of the refit for the real photos together (default: every picture counts the same; "
+                            "for edgar 0.33, because it makes so many)")
     group.add_argument("--start", type=float, default=1.0,
                        help="below 1, e.g. 0.9, paints over the blurry view: safer pose, less sharp")
     group.add_argument("--reuse-views", action="store_true", help="take the AI views of the last run from WORK_DIR")
-    group.add_argument("--ai-python", default=str(ROOT / "work/side_views/venv/bin/python"), help=argparse.SUPPRESS)
+    group.add_argument("--ai-python", help=argparse.SUPPRESS)
     group = parser.add_argument_group("refit")
     group.add_argument("--original", help="splat that the result must still match from afar: the one before "
                                           "upscaling, if there is one (default: the input)")
@@ -117,12 +126,21 @@ def options(argv=None):
         parser.error("One photo does not tell how far the head is: add --center X Y Z or --distance LENGTH")
     if args.locate and args.distance:
         parser.error("--distance is for a folder; the distance to the head is worked out for photos")
+    edgar = args.model == "edgar"
+    args.method = "edgar" if edgar else "side_views"
+    args.ai_python = args.ai_python or str(ROOT / f"work/{args.method}/venv/bin/python")
     if args.side_views == "ai":
         if args.correct_cameras:
             parser.error("--correct-cameras works with real photos only")
         if not args.reuse_views and not Path(args.ai_python).is_file():
-            parser.error("Run methods/side_views/setup.sh first, or use --side-views real")
-        args.turn = args.turn or [[-45, 0], [45, 0]]
+            parser.error(f"Run methods/{args.method}/setup.sh first, or use --side-views real")
+        if edgar and args.start != 1:
+            parser.error("--start is for qwen and klein: edgar always works on the blurry view")
+        if args.real_share is not None and not 0 < args.real_share < 1:
+            parser.error("--real-share is a part between 0 and 1")
+        args.turn = args.turn or (AROUND if edgar else [[-45, 0], [45, 0]])
+        args.tries = args.tries or (1 if edgar else 2)
+        args.real_share = args.real_share or (0.33 if edgar else None)
     elif args.turn or args.reuse_views:
         parser.error("--turn and --reuse-views need --side-views ai")
     args.work_dir = Path(args.work_dir) if args.work_dir else Path(args.output).with_suffix("").with_name(
@@ -160,8 +178,9 @@ def find_cameras(args, splat):
 
 
 def run_editor(args, views, photo, out_dir):
-    subprocess.run([args.ai_python, str(ROOT / "methods/side_views/sharpen.py"), str(views), str(photo), str(out_dir),
-                    "--model", args.model, "--seeds", str(args.tries), "--start", str(args.start)], check=True)
+    painter = [] if args.method == "edgar" else ["--model", args.model, "--start", str(args.start)]
+    subprocess.run([args.ai_python, str(ROOT / f"methods/{args.method}/sharpen.py"), str(views), str(photo), str(out_dir),
+                    "--seeds", str(args.tries), *painter], check=True)
 
 
 def add_side_views(args, splat, distance):
@@ -184,7 +203,8 @@ def add_side_views(args, splat, distance):
     film(splat, views, [turned(camera, *turn, distance) for turn in args.turn],
          first.get("camera_angle_x", info["camera_angle_x"]), info["w"])
     run_editor(args, views, folder.parent / first["file_path"], tries)
-    rows = pick(views, tries, folder, chosen, likeness_scorer(), args.use[0], also=args.use[1:])
+    rows = pick(views, tries, folder, chosen, likeness_scorer(), args.use[0], also=args.use[1:],
+                real_share=args.real_share)
     text = table(rows)
     (chosen / "tries.md").write_text(text + "\n")
     print(text)
@@ -204,7 +224,7 @@ def main(argv=None):
     if args.locate:
         args.photos = find_cameras(args, splat)
     photos = load_photos(args.photos)
-    photos = {**photos, **{k: photos[k][args.use] for k in ("color", "alpha", "viewmats", "Ks")}}
+    photos = {**photos, **{k: photos[k][args.use] for k in ("color", "alpha", "viewmats", "Ks", "share") if k in photos}}
     info = json.loads((args.photos.parent / f"transforms_{args.photos.name}.json").read_text())
     center, distance = head(photos, args.center or (None if args.distance else info.get("head")), args.distance)
     radius = args.radius or 1.2 * info.get("face_height", 0.2 / 1.2)

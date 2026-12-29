@@ -10,6 +10,7 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | [AI-sharpened side views](methods/side_views): replaces missing close-ups | the splat and 1 photo | Works: clean from every side, slightly younger face |
 | [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
 | [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Works: complete from above, but the face stays soft. With a video, it adds the top that the video does not show |
+| [EDGAR](methods/edgar): repairs views from all around the front | the splat and 1 photo | Written, not yet run |
 | [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
 | [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
 
@@ -18,6 +19,17 @@ Results on a low-resolution splat of a person: [AnchorSplat](experiments/results
 On a real person: [sharpened with a few frames of a video](experiments/results/real_person.md), and [fitted to the whole video](experiments/results/turning_video.md), which is the best result so far at eye level. [With a top from AI clips](experiments/results/real_person_orbits.md) it also looks right from above, and for [someone who is visible from head to toe](experiments/results/full_body.md) also from below. If the face is small in the video, [enlarging the heads first](experiments/results/sharper_face.md) makes it sharper. [How many camera heights a head needs](experiments/results/camera_heights.md): one is not enough for the view from above. [A rising camera](experiments/results/rising_camera.md) solves that, so far on a made-up video.
 
 From four pictures and AI clips: [one orbit and four clips over and under](experiments/results/rocketbox_orbits.md).
+
+## Next steps
+
+1. **EDGAR.** AI makes faces sharp here, but costs likeness. [EDGAR](methods/edgar) was made to keep the person. `experiments/rocketbox_edgar.sh` compares it with the other ways to use one photo.
+2. **SRGS and SplatSuRe.** Both enlarge the original photos and refit the splat. SplatSuRe adds AI detail only where no closer photo exists, so it needs a new test set with photos from mixed distances.
+3. **A fair scoreboard.** The scores against the truth come from one character, and mostly from one run each. Two more characters, a splat made by AI, repeated runs, and one table with every method.
+4. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best.
+
+To watch, as their code is not out yet: [SuperHead](https://github.com/humansensinglab/super-head) and [ConFi-GS](https://arxiv.org/abs/2605.24964).
+
+## How it is organised
 
 Each method has its own folder and its own environment, because their Python and PyTorch versions conflict. The scripts download the original projects at a pinned version instead of copying their code here. Each project keeps its own license.
 
@@ -48,6 +60,9 @@ python tools/sharpen_face.py input.ply output.ply --photos frames/*.png --same-z
 # One real photo: AI makes the side views (run methods/side_views/setup.sh first)
 python tools/sharpen_face.py input.ply output.ply --photos front.jpg
 
+# One real photo, with EDGAR instead: many repaired views (run methods/edgar/setup.sh first, not yet tried)
+python tools/sharpen_face.py input.ply output.ply --photos front.jpg --model edgar
+
 # Two real photos: AI makes only the missing side
 python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg --side-views ai --turn 45 0
 ```
@@ -61,7 +76,8 @@ python tools/sharpen_face.py input.ply output.ply --photos front.jpg left.jpg --
 | `--max-error 0.02` | Refuse photos that match the splat worse than this part of the face's height |
 | `--side-views real`, `ai` or `auto` | Only the photos, or AI views as well. `auto` uses AI when there is one photo |
 | `--turn DEGREES TILT` | An AI view to add, measured from the first photo. Repeat for more |
-| `--tries 4` | More tries per AI view, about 2.5 minutes each |
+| `--model qwen`, `klein` or `edgar` | Which AI makes the views |
+| `--tries 4` | More tries per AI view, about 2.5 minutes each with `qwen` |
 | `--reuse-views` | Refit again without making the AI views again |
 | `--original low.ply` | The splat from before upscaling, which the body must still match |
 

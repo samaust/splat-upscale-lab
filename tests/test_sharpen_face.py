@@ -1,13 +1,16 @@
 """Runs tools/sharpen_face.py on a tiny scene, with a stand-in for the AI image editor."""
+import importlib.util
 import json
 import math
 import os
 import shutil
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 os.environ["SPLAT_CPU"] = "1"
 torch = pytest.importorskip("torch")
@@ -43,6 +46,7 @@ def scene(tmp_path, monkeypatch):
 
     def editor(args, views, photo, out_dir):
         calls.append(Path(photo).name)
+        assert (args.method, args.tries) == (("edgar", 1) if args.model == "edgar" else ("side_views", 2))
         drawn = json.loads((Path(views) / "transforms_frames.json").read_text())["frames"]
         cameras = [np.array(f["transform_matrix"]) for f in drawn]
         orbit_frames.film(truth, tmp_path / "edited", cameras, FOV, SIZE)
@@ -95,6 +99,61 @@ def test_one_photo_gets_ai_side_views(scene):
     assert len(calls) == 1
 
 
+def test_edgar_covers_the_front_and_the_photo_keeps_its_share(scene):
+    folder, run, error, calls = scene
+    before = error(splats.load_ply(folder / "in.ply"))
+    assert error(run("--use", "0", "--distance", str(DISTANCE), "--model", "edgar")) < 0.8 * before
+    assert calls == ["0000.png"]
+    frames = json.loads((folder / "out_work/chosen/transforms_photos.json").read_text())["frames"]
+    assert len(frames) == 27
+    shares = [f["share"] for f in frames]
+    assert shares[0] == pytest.approx(0.33) and sum(shares) == pytest.approx(1)
+    # Every place is another one, and none is the photo's own.
+    assert len({tuple(np.round(f["transform_matrix"], 4)[:3, 3]) for f in frames}) == 27
+    sheet = Image.open(folder / "out_work/chosen/tries.jpg")
+    assert max(sheet.size) < 2 * min(sheet.size)
+
+
+def test_edgar_script_writes_one_picture_per_view(scene, monkeypatch):
+    """With stand-ins for EDGAR's package, which returns its input here."""
+    folder, *_ = scene
+    seen = {}
+
+    class Model(torch.nn.Linear):
+        def __init__(self, **paths):
+            super().__init__(1, 1)
+            seen.update(paths)
+
+        def set_eval(self):
+            self.eval()
+
+        def encode_reference(self, photo):
+            seen["photo"] = photo.shape
+            return photo.mean()
+
+        def forward(self, picture, reference_features, generator):
+            return picture
+
+    def tensor(picture, reference=False, preprocessing=None):
+        assert picture.mode == "RGB" and preprocessing == "application"
+        return torch.tensor(np.asarray(picture) / 127.5 - 1).permute(2, 0, 1).float()
+
+    for name, content in (("edgar", {}), ("edgar.data", {"inference_tensor": tensor}), ("edgar.model", {"EDGAR": Model})):
+        module = types.ModuleType(name)
+        module.__dict__.update(content)
+        monkeypatch.setitem(sys.modules, name, module)
+    path = Path(__file__).resolve().parents[1] / "methods/edgar/sharpen.py"
+    spec = importlib.util.spec_from_file_location("edgar_sharpen", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    script.main([str(folder / "film"), str(folder / "data/closeup/0000.png"), str(folder / "made"), "--seeds", "2"])
+    made = sorted(p.name for p in (folder / "made").iterdir())
+    assert made == [f"{i:04d}_{seed}.png" for i in range(6) for seed in range(2)]
+    drawn = pick_views.read(folder / "film/frames/0003.png")  # on white, like what the model was given
+    assert np.abs(pick_views.read(folder / "made/0003_1.png") - drawn).max() < 0.01
+    assert seen["photo"] == (1, 3, SIZE, SIZE) and str(seen["checkpoint"]).endswith("edgar_exp6.pt")
+
+
 def test_ai_fills_in_one_missing_side(scene):
     folder, run, _, calls = scene
     run("--use", "0", "1", "--side-views", "ai", "--turn", "45", "0")
@@ -114,7 +173,10 @@ def test_one_photo_without_ai(scene):
     (["--use", "0", "7"], "from 0 to 2"),
     (["--use", "0", "1", "--turn", "45", "0"], "--side-views ai"),
     (["--use", "0", "--distance", "2", "--correct-cameras"], "real photos only"),
-    (["--use", "0", "--distance", "2", "--ai-python", "missing"], "setup.sh"),
+    (["--use", "0", "--distance", "2", "--ai-python", "missing"], "methods/side_views/setup.sh"),
+    (["--use", "0", "--distance", "2", "--model", "edgar", "--ai-python", "missing"], "methods/edgar/setup.sh"),
+    (["--use", "0", "--distance", "2", "--model", "edgar", "--start", "0.9"], "blurry view"),
+    (["--use", "0", "--distance", "2", "--real-share", "1.5"], "between 0 and 1"),
 ])
 def test_wrong_options_are_explained(scene, capsys, extra, message):
     _, run, _, _ = scene

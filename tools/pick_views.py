@@ -2,7 +2,7 @@
 
     python tools/pick_views.py VIEWS SHARPENED DATA/closeup OUT_DIR
 
-VIEWS comes from side_views.py and SHARPENED from methods/side_views/sharpen.py. Each try is moved
+VIEWS comes from side_views.py and SHARPENED from methods/side_views/sharpen.py or methods/edgar/sharpen.py. Each try is moved
 back onto the splat's drawing, because image editors tend to shift or resize a picture slightly, and
 gets back the drawing's broad colours. The best try is the one that looks most like the real photo to
 a face recognition model. A view is left out if every try of it changed the pose. OUT_DIR/photos can then be given to `refine_splat.py --photos`.
@@ -69,10 +69,11 @@ def likeness_scorer():
     return score
 
 
-def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, truth=None, also=()):
+def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, truth=None, also=(), real_share=None):
     """Writes the chosen set and a picture of all the tries. Returns one row of scores per try.
 
-    The set starts with the real photo that the tries are compared with, then has the ones in `also`.
+    The set starts with the real photo that the tries are compared with, then has the ones in `also`. `real_share` is
+    the part of the refit that the real ones get together. Without it, all pictures count the same.
     """
     views, photos, out_dir = Path(views), Path(photos), Path(out_dir)
     info = json.loads((photos.parent / f"transforms_{photos.name}.json").read_text())
@@ -122,10 +123,17 @@ def pick(views, sharpened, photos, out_dir, score, photo=0, max_shift=0.05, trut
                          "like the truth": score(drawing, true)})
             rows.append({"view": i + 1, "try": "truth", "shift": 0.0, "like the photo": score(true, reference),
                          "like the truth": 1.0})
+    if real_share and len(frames) > 1 + len(also):
+        real = 1 + len(also)
+        for i, frame in enumerate(frames):
+            frame["share"] = real_share / real if i < real else (1 - real_share) / (len(frames) - real)
     (out_dir / "transforms_photos.json").write_text(json.dumps({**info, "frames": frames}, indent=1))
     sheet = [np.concatenate([cv2.resize(p, (384, 384), interpolation=cv2.INTER_AREA) for p in strip], 1) for strip in strips]
     width = max(s.shape[1] for s in sheet)
-    sheet = np.concatenate([np.pad(s, ((0, 0), (0, width - s.shape[1]), (0, 0)), constant_values=1) for s in sheet])
+    sheet = [np.pad(s, ((0, 0), (0, width - s.shape[1]), (0, 0)), constant_values=1) for s in sheet]
+    beside = max(1, round((len(sheet) * 384 / width) ** 0.5))  # many views go side by side
+    sheet += [np.ones_like(sheet[0])] * (-len(sheet) % beside)
+    sheet = np.concatenate([np.concatenate(sheet[i:i + beside], 1) for i in range(0, len(sheet), beside)])
     Image.fromarray((sheet * 255).round().astype(np.uint8)).save(out_dir / "tries.jpg", quality=92)
     return rows
 
@@ -149,8 +157,10 @@ def main():
     parser.add_argument("--photo", type=int, default=0, help="which photo of the set (default: the first)")
     parser.add_argument("--truth", type=int, nargs="+", metavar="INDEX",
                         help="pictures of the photo set taken from the same places as the views, to score the tries")
+    parser.add_argument("--real-share", type=float, help="part of the refit for the real photo, e.g. 0.33 with many views")
     args = parser.parse_args()
-    rows = pick(args.views, args.sharpened, args.photos, args.out_dir, likeness_scorer(), args.photo, truth=args.truth)
+    rows = pick(args.views, args.sharpened, args.photos, args.out_dir, likeness_scorer(), args.photo, truth=args.truth,
+                real_share=args.real_share)
     text = table(rows)
     (Path(args.out_dir) / "tries.md").write_text(text + "\n")
     print(text)
