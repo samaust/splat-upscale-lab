@@ -3,11 +3,17 @@
 The images can be reduced first (--size 256) to make the kind of low-resolution splat that needs
 upscaling. The splat starts from random points inside the visible outline, so nothing from the
 original 3D model leaks in beyond the images themselves.
+
+With --enlarged, the splat has to look like larger versions of the images, on white and in the same order. Once
+reduced again it also has to match the images themselves, so colours, outline and transparency stay true.
 """
 import argparse
 import time
+from pathlib import Path
 
+import numpy as np
 import torch
+from PIL import Image
 from splats import DEVICE, load_views, render, save_ply, ssim
 
 
@@ -129,6 +135,33 @@ def first_splat(views, points, sh_degree, seed=0, agree=1.0, close_ups=False):
     }
 
 
+def load_enlarged(folder, views):
+    """The larger versions, as bytes to save memory."""
+    paths = sorted(Path(folder).glob("*.png"))
+    if len(paths) != len(views["color"]):
+        raise ValueError(f"{len(paths)} pictures in {folder}, expected {len(views['color'])}")
+    pictures = torch.stack([torch.from_numpy(np.asarray(Image.open(p).convert("RGB")).copy()) for p in paths])
+    if pictures.shape[1] != pictures.shape[2] or pictures.shape[1] % views["size"]:
+        raise ValueError(f"The pictures in {folder} are not a whole number of times larger than {views['size']} pixels")
+    return pictures.to(DEVICE)
+
+
+def fit_enlarged(views, pictures, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0, close_ups=False):
+    torch.manual_seed(seed)
+    trainer = Trainer(first_splat(views, points, sh_degree, seed, close_ups=close_ups), steps, scene_scale(views["viewmats"]))
+    size = pictures.shape[1]
+    small, factor = views["size"], size // views["size"]
+    enlarge = torch.tensor([factor, factor, 1.0], device=DEVICE)[:, None]
+    white = torch.ones(3, device=DEVICE)
+    for step, i in enumerate(shuffled(len(pictures), steps)):
+        image, alpha = trainer.draw(views["viewmats"][i], views["Ks"][i] * enlarge, size, white,
+                                    min(step // sh_every, sh_degree))
+        reduced = torch.cat([image - (1 - alpha), alpha], -1).reshape(small, factor, small, factor, 4).mean(dim=(1, 3))
+        original = torch.cat([views["color"][i], views["alpha"][i]], -1)
+        trainer.update(image_loss(image, pictures[i].float() / 255) + (reduced - original).abs().mean(), log_every)
+    return trainer.splat
+
+
 def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0, close_ups=False):
     torch.manual_seed(seed)
     trainer = Trainer(first_splat(views, points, sh_degree, seed, close_ups=close_ups), steps, scene_scale(views["viewmats"]))
@@ -153,9 +186,14 @@ def main():
     parser.add_argument("--steps", type=int, default=15_000)
     parser.add_argument("--points", type=int, default=10_000)
     parser.add_argument("--close-ups", action="store_true", help="some views show only a part of the subject")
+    parser.add_argument("--enlarged", help="folder with a larger version of each image, from an upscaler")
     args = parser.parse_args()
-    save_ply(args.output, fit(load_views(args.data, args.set, args.size), args.steps, args.points,
-                              close_ups=args.close_ups))
+    views = load_views(args.data, args.set, args.size)
+    if args.enlarged:
+        splat = fit_enlarged(views, load_enlarged(args.enlarged, views), args.steps, args.points, close_ups=args.close_ups)
+    else:
+        splat = fit(views, args.steps, args.points, close_ups=args.close_ups)
+    save_ply(args.output, splat)
 
 
 if __name__ == "__main__":
