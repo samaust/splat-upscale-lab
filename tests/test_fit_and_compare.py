@@ -114,6 +114,29 @@ def test_fit_then_compare(data, tmp_path):
     assert "| fitted | 9 |" in compare_splats.table(means, {"first": 9, "fitted": 9})
 
 
+def test_fit_to_enlarged_pictures(data, tmp_path):
+    views = splats.load_views(data, "train", 16)
+    for i in range(14):  # a perfect upscaler: the true pictures on white
+        picture = Image.open(data / f"train/{i}.png")
+        Image.alpha_composite(Image.new("RGBA", picture.size, "white"), picture).convert("RGB").save(tmp_path / f"{i:02d}.png")
+    pictures = fit_splat.load_enlarged(tmp_path, views)
+    first = fit_splat.fit(views, steps=1, points=100)
+    sharp = fit_splat.fit_large(views, 48, 300, 100, pictures, sh_every=100)
+    without_ai = fit_splat.fit_large(views, 48, 300, 100, sh_every=100)
+    # The checks are made on black, so white Gaussians around the ball would show.
+    true = splats.load_views(data, "test")
+
+    def error(splat):
+        with torch.no_grad():
+            return sum((splats.render(splat, v, true["K"], 48, torch.zeros(3))[0] - c).abs().mean().item()
+                       for v, c in zip(true["viewmats"], true["color"]))
+
+    assert error(sharp) < 0.7 * error(first) and error(without_ai) < 0.7 * error(first)
+    (tmp_path / "00.png").unlink()
+    with pytest.raises(ValueError, match="13 pictures"):
+        fit_splat.load_enlarged(tmp_path, views)
+
+
 def small_splat():
     """Eight opaque dots on the corners of a cube, each its own colour."""
     corners = torch.tensor([[x, y, z] for x in (-0.3, 0.3) for y in (-0.3, 0.3) for z in (-0.3, 0.3)])

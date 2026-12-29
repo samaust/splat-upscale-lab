@@ -76,11 +76,14 @@ def reduce(image, factor):
     return image.reshape(size, factor, size, factor, -1).mean(dim=(1, 3))
 
 
+GROW_STEPS = 3000  # 3DGS then makes everything see-through for a moment, after which a refit can grow without end
+
+
 def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual_weight=0.0, crop=256, log_every=1000,
            photos=None, photo_share=0.5, correct_cameras=False, shape_rate=1.0):
     torch.manual_seed(0)
     white = torch.ones(3, device=DEVICE)
-    trainer = Trainer(splat, steps, scene_scale(pairs[0]["viewmats"]), shape_rate)
+    trainer = Trainer(splat, steps, scene_scale(pairs[0]["viewmats"]), shape_rate, GROW_STEPS)
     frames = [(p, i) for p in pairs for i in range(len(p["viewmats"]))]
     cameras = optimizer = None
     if photos and correct_cameras:
@@ -160,7 +163,7 @@ def main():
     parser.add_argument("input")
     parser.add_argument("output")
     parser.add_argument("pairs", nargs="+", metavar="ORBIT[=ENLARGED]")
-    parser.add_argument("--steps", type=int, default=6000)
+    parser.add_argument("--steps", type=int, default=6000, help="more helps with many photos, such as 30000 for 120")
     parser.add_argument("--original-weight", type=float, default=1.0)
     parser.add_argument("--perceptual-weight", type=float, default=0.1,
                         help="keeps detail that differs slightly between frames from averaging into blur; 0 turns it off")

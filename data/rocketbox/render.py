@@ -5,6 +5,7 @@ Produces, in OUT_DIR:
   test/   full-body views never used for fitting
   face/   face close-ups never used for fitting
   closeup/  other face close-ups, standing in for real photos; the first 1, 3 or 8 are meant to be used
+  mixed/  only with --sets: like train, but half of the views are taken from nearer, of the upper body or the head
   transforms_{train,test,face,closeup}.json   cameras in the NeRF/Blender convention
 All images are RGBA with a transparent background. Needs `pip install bpy numpy`.
 
@@ -23,6 +24,7 @@ from mathutils import Vector
 BODY_FOV = math.radians(30)
 FACE_FOV = math.radians(12)
 SETS = ["train", "test", "face", "closeup"]
+UPPER_BODY, HEAD = 0.9, 0.5  # how many metres are visible in the nearer views of `mixed`
 
 
 def load_character(folder):
@@ -154,13 +156,30 @@ def closeup_directions():
     )
 
 
+def mixed_views(count, center, body_distance, face_center):
+    """Directions, targets and distances: half full body, a quarter upper body, a quarter head, all with one zoom."""
+    near = count // 4
+    chest = face_center - [0, 0, 0.24]
+    parts = [
+        (spiral(count - 2 * near, -35, 65), center, body_distance),
+        (spiral(near, -20, 45, phase=0.5), chest, UPPER_BODY / 2 / math.tan(BODY_FOV / 2)),
+        (spiral(near, -25, 45, phase=2.0), face_center, HEAD / 2 / math.tan(BODY_FOV / 2)),
+    ]
+    directions = np.concatenate([d for d, _, _ in parts])
+    targets = np.concatenate([np.tile(t, (len(d), 1)) for d, t, _ in parts])
+    distances = np.concatenate([np.full(len(d), far) for d, _, far in parts])
+    return directions, targets, distances
+
+
 def render_set(scene, camera, out, name, directions, target, distance, fov, size):
+    """`target` and `distance` are the same for all directions, or one for each."""
+    targets, distances = np.broadcast_to(target, (len(directions), 3)), np.broadcast_to(distance, len(directions))
     camera.data.angle = fov
     camera.data.clip_start = 0.01
     scene.render.resolution_x = scene.render.resolution_y = size
     frames = []
     for i, direction in enumerate(directions):
-        camera.location = Vector(target + direction * distance)
+        camera.location = Vector(targets[i] + direction * distances[i])
         camera.rotation_euler = Vector(-direction).to_track_quat("-Z", "Y").to_euler()
         bpy.context.view_layer.update()
         path = f"{name}/{i:03d}.png"
@@ -181,7 +200,8 @@ def main():
                         help="CPU threads; set it in a container that shows more cores than it grants")
     parser.add_argument("--train", type=int, default=120)
     parser.add_argument("--test", type=int, default=20)
-    parser.add_argument("--sets", nargs="+", default=SETS, choices=SETS)
+    parser.add_argument("--mixed", type=int, default=120)
+    parser.add_argument("--sets", nargs="+", default=SETS, choices=[*SETS, "mixed"])
     args = parser.parse_args()
 
     out = Path(args.out_dir).resolve()
@@ -198,6 +218,7 @@ def main():
         "test": (spiral(args.test, -25, 55, phase=1.0), center, body_distance, BODY_FOV),
         "face": (face_directions(), face_center, 1.7, FACE_FOV),
         "closeup": (closeup_directions(), face_center, 1.7, FACE_FOV),
+        "mixed": (*mixed_views(args.mixed, center, body_distance, face_center), BODY_FOV),
     }
     for name in args.sets:
         directions, target, distance, fov = views[name]

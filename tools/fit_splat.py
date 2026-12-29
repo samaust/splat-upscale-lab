@@ -3,18 +3,28 @@
 The images can be reduced first (--size 256) to make the kind of low-resolution splat that needs
 upscaling. The splat starts from random points inside the visible outline, so nothing from the
 original 3D model leaks in beyond the images themselves.
+
+With --draw-size, the splat is drawn larger than the images and reduced to compare the two. Many small images from
+different places together hold more detail than each one alone, and this brings it out without any AI.
+
+With --enlarged, the splat has to look like larger versions of the images, on white and in the same order. Once
+reduced again it also has to match the images themselves, so colours, outline and transparency stay true.
 """
 import argparse
 import time
+from pathlib import Path
 
+import numpy as np
 import torch
+from PIL import Image
 from splats import DEVICE, load_views, render, save_ply, ssim
 
 
-def starting_points(views, count, seed=0, agree=1.0):
+def starting_points(views, count, seed=0, agree=1.0, close_ups=False):
     """Random points that fall inside the subject's outline in every view, or in this share of them.
 
     Where some views do not show everything, a point must be inside the outline of those that show it, at least half.
+    With `close_ups`, a view where the subject runs out of the picture says nothing about points outside the picture.
     """
     generator = torch.Generator(device=DEVICE).manual_seed(seed)
     c2w = torch.linalg.inv(views["viewmats"])
@@ -23,6 +33,8 @@ def starting_points(views, count, seed=0, agree=1.0):
     project = torch.eye(3, device=DEVICE)[None] - axes[:, :, None] * axes[:, None, :]
     center = torch.linalg.solve(project.sum(0), (project @ origins[:, :, None]).sum(0))[:, 0]
     reach = (origins - center).norm(dim=1).max() * torch.tan(torch.tensor(views["fov"] / 2))
+    edge = torch.cat([views["alpha"][:, [0, -1]].flatten(1), views["alpha"][:, :, [0, -1]].flatten(1)], 1)
+    cut_off = (edge > 0.5).any(1) & close_ups
     kept, total = [], 0
     for _ in range(200):
         points = center + (torch.rand(200_000, 3, device=DEVICE, generator=generator) * 2 - 1) * reach
@@ -38,7 +50,7 @@ def starting_points(views, count, seed=0, agree=1.0):
             if "known" in views:
                 shown = inside & views["known"][i][xy[:, 1], xy[:, 0], 0]
                 seen, good = seen + shown, good | ~shown
-            missed = missed + ~good
+            missed = missed + ~(good | (cut_off[i] & ~inside))
             left = missed <= allowed
             points, seen, missed = points[left], seen[left], missed[left]
         if "known" in views:
@@ -59,8 +71,11 @@ def scene_scale(viewmats):
 class Trainer:
     """Optimizes a splat with the original 3DGS learning rates and rules for adding Gaussians."""
 
-    def __init__(self, splat, steps, scale, shape_rate=1.0):
-        """shape_rate below 1 slows down everything but the base colour; 0 freezes it."""
+    def __init__(self, splat, steps, scale, shape_rate=1.0, grow_steps=None):
+        """shape_rate below 1 slows down everything but the base colour; 0 freezes it.
+
+        Gaussians are added during the first half, or the first grow_steps if that is shorter.
+        """
         from gsplat import DefaultStrategy
 
         self.splat = torch.nn.ParameterDict({k: v.detach().clone() for k, v in splat.items()})
@@ -71,7 +86,7 @@ class Trainer:
             k: torch.optim.Adam([{"params": self.splat[k], "lr": lr, "name": k}], eps=1e-15) for k, lr in rates.items()
         }
         self.decay = torch.optim.lr_scheduler.ExponentialLR(self.optimizers["means"], gamma=0.01 ** (1 / steps))
-        self.strategy = DefaultStrategy(refine_stop_iter=steps // 2)
+        self.strategy = DefaultStrategy(refine_stop_iter=min(steps // 2, grow_steps or steps))
         self.strategy.check_sanity(self.splat, self.optimizers)
         self.state = self.strategy.initialize_state(scene_scale=scale)
         self.steps, self.done, self.start = steps, 0, time.time()
@@ -109,9 +124,9 @@ def shuffled(count, steps):
         yield order.pop()
 
 
-def first_splat(views, points, sh_degree, seed=0, agree=1.0):
+def first_splat(views, points, sh_degree, seed=0, agree=1.0, close_ups=False):
     """Grey Gaussians that fill the subject's outline."""
-    means = starting_points(views, points, seed, agree)
+    means = starting_points(views, points, seed, agree, close_ups)
     nearest = torch.cat([torch.cdist(chunk, means).topk(4, largest=False).values[:, 1:] for chunk in means.split(2000)])
     return {
         "means": means,
@@ -123,9 +138,40 @@ def first_splat(views, points, sh_degree, seed=0, agree=1.0):
     }
 
 
-def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0):
+def load_enlarged(folder, views):
+    """The larger versions, as bytes to save memory."""
+    paths = sorted(Path(folder).glob("*.png"))
+    if len(paths) != len(views["color"]):
+        raise ValueError(f"{len(paths)} pictures in {folder}, expected {len(views['color'])}")
+    pictures = torch.stack([torch.from_numpy(np.asarray(Image.open(p).convert("RGB")).copy()) for p in paths])
+    if pictures.shape[1] != pictures.shape[2] or pictures.shape[1] % views["size"]:
+        raise ValueError(f"The pictures in {folder} are not a whole number of times larger than {views['size']} pixels")
+    return pictures.to(DEVICE)
+
+
+def fit_large(views, size, steps, points, pictures=None, sh_degree=3, sh_every=1000, log_every=1000, seed=0, close_ups=False):
+    """Fit a splat that is drawn at a larger size than the images and reduced to compare it with them."""
     torch.manual_seed(seed)
-    trainer = Trainer(first_splat(views, points, sh_degree, seed), steps, scene_scale(views["viewmats"]))
+    trainer = Trainer(first_splat(views, points, sh_degree, seed, close_ups=close_ups), steps, scene_scale(views["viewmats"]))
+    small, factor = views["size"], size // views["size"]
+    enlarge = torch.tensor([factor, factor, 1.0], device=DEVICE)[:, None]
+    for step, i in enumerate(shuffled(len(views["color"]), steps)):
+        background = torch.rand(3, device=DEVICE) if pictures is None else torch.ones(3, device=DEVICE)
+        image, alpha = trainer.draw(views["viewmats"][i], views["Ks"][i] * enlarge, size, background,
+                                    min(step // sh_every, sh_degree))
+        reduced = torch.cat([image, alpha], -1).reshape(small, factor, small, factor, 4).mean(dim=(1, 3))
+        original = torch.cat([views["color"][i] + (1 - views["alpha"][i]) * background, views["alpha"][i]], -1)
+        if pictures is None:
+            loss = image_loss(reduced[..., :3], original[..., :3])
+        else:
+            loss = image_loss(image, pictures[i].float() / 255) + (reduced - original).abs().mean()
+        trainer.update(loss, log_every)
+    return trainer.splat
+
+
+def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0, close_ups=False):
+    torch.manual_seed(seed)
+    trainer = Trainer(first_splat(views, points, sh_degree, seed, close_ups=close_ups), steps, scene_scale(views["viewmats"]))
     for step, i in enumerate(shuffled(len(views["color"]), steps)):
         # A new background each time, so transparency cannot hide in one colour.
         background = torch.rand(3, device=DEVICE)
@@ -146,8 +192,20 @@ def main():
     parser.add_argument("--size", type=int, help="reduce the images to this many pixels")
     parser.add_argument("--steps", type=int, default=15_000)
     parser.add_argument("--points", type=int, default=10_000)
+    parser.add_argument("--close-ups", action="store_true", help="some views show only a part of the subject")
+    parser.add_argument("--draw-size", type=int, help="e.g. 1024 for images of 256 pixels")
+    parser.add_argument("--enlarged", help="folder with a larger version of each image, from an upscaler")
     args = parser.parse_args()
-    save_ply(args.output, fit(load_views(args.data, args.set, args.size), args.steps, args.points))
+    views = load_views(args.data, args.set, args.size)
+    pictures = load_enlarged(args.enlarged, views) if args.enlarged else None
+    size = pictures.shape[1] if args.enlarged else args.draw_size or views["size"]
+    if size % views["size"]:
+        parser.error(f"--draw-size must be a multiple of {views['size']}")
+    if size > views["size"]:
+        splat = fit_large(views, size, args.steps, args.points, pictures, close_ups=args.close_ups)
+    else:
+        splat = fit(views, args.steps, args.points, close_ups=args.close_ups)
+    save_ply(args.output, splat)
 
 
 if __name__ == "__main__":
