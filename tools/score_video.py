@@ -7,7 +7,7 @@ the body and the head in each kept frame starts between those of the frames arou
 splat on its own, so that no splat has an advantage. Scores cover the head. Likeness is the agreement of a face
 recognition model, only for frames that show the face. "Above" are frames from more than 25 degrees higher than the
 first frame, from all sides. FRAMES may also be other pictures of the same moment, with a known "movement" for each,
-as data/rocketbox/turning.py makes them.
+as data/rocketbox/turning.py makes them, or the same frames in a larger size than those that were fitted.
 """
 import argparse
 
@@ -60,8 +60,10 @@ def main(argv=None):
     motion, frames = load_motion(args.motion), Frames(args.frames, kept=True)
     if not len(frames):
         raise SystemExit(f"{args.frames} has no kept frames")
-    if frames.size != list(motion["camera"]["size"]):
+    larger = [a / b for a, b in zip(frames.size, motion["camera"]["size"])]
+    if abs(larger[0] / larger[1] - 1) > 0.002:
         raise SystemExit(f"The frames have {frames.size} pixels, the camera {motion['camera']['size']}")
+    motion["camera"] = {**motion["camera"], "size": frames.size, "focal": motion["camera"]["focal"] * larger[0]}
     faces, perceptual = FaceFinder(), lpips_metric()
     model = InceptionResnetV1(pretrained="vggface2").eval().to(DEVICE)
     camera, person = motion["camera"], motion["person"]

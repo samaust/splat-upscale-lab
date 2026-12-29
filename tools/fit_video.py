@@ -20,6 +20,8 @@ A START that is sharp all around, e.g. from experiments/real_person_orbits.sh, n
 from more than 25 degrees above, where the video does not decide, is held to sharp pictures of START, also of the head.
 --sharp-below -60 does the same for the view from 25 to 60 degrees below, if START is good there.
 
+--sharp-heads takes enlarged pictures of the head from sharp_heads.py, for a face with few pixels.
+
 Frames marked as kept are not used. The motion is saved beside the output, for score_video.py.
 """
 import argparse
@@ -152,6 +154,7 @@ def main(argv=None):
     parser.add_argument("--perceptual-weight", type=float, default=0.1)
     parser.add_argument("--sharp-start", action="store_true", help="START is sharp all around: keep its view from above")
     parser.add_argument("--sharp-below", type=float, default=0, metavar="DEGREES", help="with --sharp-start: also from below, e.g. -60")
+    parser.add_argument("--sharp-heads", metavar="FOLDER", help="enlarged pictures of the head, from sharp_heads.py")
     parser.add_argument("--film", help="pictures of the start splat from orbit_frames.py (default: made here)")
     args = parser.parse_args(argv)
 
@@ -177,8 +180,17 @@ def main(argv=None):
     cuts = frames.cut((small, middle_view))
     ways, poses = find_ways(splat, person, small, middle_view, cuts)
     # The head has its own pictures, which follow it.
-    near = [head_views(camera, person, head, ways, poses, frames.size, h) for h in (200, args.head_height)]
+    sharp = None
+    if args.sharp_heads:
+        from sharp_heads import SharpHeads
+
+        sharp = SharpHeads(args.sharp_heads)
+    near = [head_views(camera, person, head, ways, poses, frames.size, h, finer)
+            for h, finer in ((200, 1), (args.head_height, sharp.factor if sharp else 1))]
     cuts += frames.cut((*near, body))
+    if sharp:  # the positions are still found with the video itself
+        parts = [sharp.cut(near[1][i], frames.rows[i]["frame"], frames.read(i)) for i in range(len(frames))]
+        cuts[3] = torch.from_numpy((np.stack(parts) * 255).round().clip(0, 255).astype(np.uint8)).to(DEVICE)
     coarse, coarse_cuts = (middle_view, near[0]), (cuts[1], cuts[2])
     ways, poses, error = place_frames(splat, person, ways, poses, coarse, coarse_cuts)
     ahead = torch.rad2deg(poses[:, 8])
