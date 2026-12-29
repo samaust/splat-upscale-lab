@@ -80,8 +80,11 @@ def options(argv=None):
                             "for edgar 0.33, because it makes so many)")
     group.add_argument("--start", type=float, default=1.0,
                        help="below 1, e.g. 0.9, paints over the blurry view: safer pose, less sharp")
-    group.add_argument("--views-from", metavar="SPLAT",
-                       help="draw the views from this splat instead of the input; it must be in the same place")
+    group.add_argument("--views-from", metavar="input|photos|SPLAT",
+                       help="what to draw the blurry views from. input: the splat as it is (default for qwen and klein). "
+                            "photos: after a first refit to the real photos alone, which is sharp from the front and "
+                            "damaged at the sides (default for edgar, which repairs just that). Or another splat in the "
+                            "same place")
     group.add_argument("--reuse-views", action="store_true", help="take the AI views of the last run from WORK_DIR")
     group.add_argument("--ai-python", help=argparse.SUPPRESS)
     group = parser.add_argument_group("refit")
@@ -143,8 +146,9 @@ def options(argv=None):
         args.turn = args.turn or (AROUND if edgar else [[-45, 0], [45, 0]])
         args.tries = args.tries or (1 if edgar else 2)
         args.real_share = args.real_share or (0.33 if edgar else None)
-        if args.views_from and not Path(args.views_from).is_file():
-            parser.error(f"{args.views_from} not found")
+        args.views_from = args.views_from or ("photos" if edgar else "input")
+        if args.views_from not in ("input", "photos") and not Path(args.views_from).is_file():
+            parser.error(f"--views-from takes input, photos or a splat, and {args.views_from} is not found")
     elif args.turn or args.reuse_views or args.views_from:
         parser.error("--turn, --views-from and --reuse-views need --side-views ai")
     args.work_dir = Path(args.work_dir) if args.work_dir else Path(args.output).with_suffix("").with_name(
@@ -187,8 +191,8 @@ def run_editor(args, views, photo, out_dir):
                     "--seeds", str(args.tries), *painter], check=True)
 
 
-def add_side_views(args, splat, distance):
-    """A set with the real photos and the AI views that kept the pose."""
+def add_side_views(args, shown, distance):
+    """A set with the real photos and the AI views that kept the pose, drawn from the splat that is `shown`."""
     from orbit_frames import film
     from pick_views import likeness_scorer, pick, table
     from side_views import turned
@@ -204,7 +208,6 @@ def add_side_views(args, splat, distance):
     info = json.loads((folder.parent / f"transforms_{folder.name}.json").read_text())
     first = info["frames"][args.use[0]]
     camera = np.array(first["transform_matrix"])
-    shown = load_ply(args.views_from) if args.views_from else splat
     film(shown, views, [turned(camera, *turn, distance) for turn in args.turn],
          first.get("camera_angle_x", info["camera_angle_x"]), info["w"])
     run_editor(args, views, folder.parent / first["file_path"], tries)
@@ -234,11 +237,6 @@ def main(argv=None):
     center, distance = head(photos, args.center or (None if args.distance else info.get("head")), args.distance)
     radius = args.radius or 1.2 * info.get("face_height", 0.2 / 1.2)
     print(f"{len(args.use)} real photo(s), {args.side_views} side views, head at {' '.join(f'{c:.3f}' for c in center)}")
-    if args.side_views == "ai":
-        photos = load_photos(add_side_views(args, splat, distance))
-    count = len(photos["color"])
-    rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
-
     orbit_dir = args.film
     if not orbit_dir:
         from orbit_frames import film, framing, orbit
@@ -247,11 +245,27 @@ def main(argv=None):
         middle, size = framing(original)
         orbit_dir, fov = args.work_dir / "film", math.radians(30)
         film(original, orbit_dir, orbit(middle, size / math.sin(fov / 2) * 1.02, 121, 2, -15, 45), fov, 256)
-    print(f"Refitting to {count} views, shape rate {rate:g}")
+    pairs = [load_pair(orbit_dir, size=args.resolution)]
     perceptual = perceptual_loss() if args.perceptual_weight else None
-    result = refine(splat, [load_pair(orbit_dir, size=args.resolution)], args.steps, 1.0, perceptual,
-                    args.perceptual_weight, photos=photos, correct_cameras=args.correct_cameras, shape_rate=rate)
-    save_ply(args.output, keep_changes_near(splat, result, center, radius))
+
+    def refit(photos):
+        count = len(photos["color"])
+        rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
+        print(f"Refitting to {count} views, shape rate {rate:g}")
+        result = refine(splat, pairs, args.steps, 1.0, perceptual, args.perceptual_weight, photos=photos,
+                        correct_cameras=args.correct_cameras, shape_rate=rate)
+        return keep_changes_near(splat, result, center, radius)
+
+    if args.side_views == "ai":
+        if args.reuse_views or args.views_from == "input":
+            shown = splat
+        elif args.views_from == "photos":
+            shown = refit(photos)
+            save_ply(args.work_dir / "photos_only.ply", shown)
+        else:
+            shown = load_ply(args.views_from)
+        photos = load_photos(add_side_views(args, shown, distance))
+    save_ply(args.output, refit(photos))
     print(f"Saved {args.output}")
 
 
