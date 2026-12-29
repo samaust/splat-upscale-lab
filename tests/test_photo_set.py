@@ -109,6 +109,14 @@ def test_photos_are_reduced_like_the_upscalers_expect(photos):
     np.testing.assert_array_equal(np.asarray(Image.open(out / "true/0000.png")), np.asarray(white.convert("RGB")))
 
 
+def test_fewer_photos(photos):
+    photo_set.main(["make", str(photos / "data"), str(photos / "few"), "--set", "frames", "--size", "32", "--every", "4"])
+    few, wanted = splats.load_views(photos / "few", "frames"), splats.load_views(photos / "data", "frames", 32)
+    assert len(few["color"]) == 3
+    assert torch.allclose(few["viewmats"], wanted["viewmats"][::4], atol=1e-5)
+    assert (few["alpha"] - wanted["alpha"][::4]).abs().mean() < 0.02
+
+
 def test_close_ups_do_not_cut_off_the_starting_points(photos):
     views = splats.load_views(photos / "data", "frames", 32)
     points = fit_splat.starting_points(views, 2000, close_ups=True)

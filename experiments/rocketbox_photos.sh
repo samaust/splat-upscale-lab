@@ -16,6 +16,7 @@
 #   splatsure_*  made anew by SplatSuRe, with photos enlarged by SwinIR or by SeedVR2, one by one
 #   ..._all, small_only   the same program with the enlarged photos everywhere, or nowhere
 #   refit_true   low, refitted to the true photos at 1024 pixels: the most that a perfect upscaler could give
+#   few_*        the same with only every fifth photo, 24 in all
 #   ceiling      fitted to those true photos in one go
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -65,6 +66,16 @@ done
 for kind in swinir seedvr2; do
   [ -f "$out/fit_$kind.ply" ] || python tools/fit_splat.py "$photos" "$out/fit_$kind.ply" --set frames --close-ups --enlarged "$photos/$kind"
 done
+few="$photos-few"
+[ -f "$few/colmap/sparse/0/points3D.ply" ] || python tools/photo_set.py make "$data" "$few" --set mixed --size 256 --every 5
+[ -d "$few/swinir" ] || work/srgs/venv/bin/python methods/srgs/enlarge.py "$few" "$few/swinir"
+[ -d "$few/seedvr2" ] || BATCH=1 OVERLAP=0 methods/video_upscale/upscale.sh "$few" "$few/seedvr2"
+[ -f "$out/few_low.ply" ] || python tools/fit_splat.py "$few" "$out/few_low.ply" --set frames --close-ups
+[ -f "$out/few_low_large.ply" ] || python tools/fit_splat.py "$few" "$out/few_low_large.ply" --set frames --close-ups --draw-size 1024
+for kind in swinir seedvr2 true; do
+  [ -f "$out/few_fit_$kind.ply" ] ||
+    python tools/fit_splat.py "$few" "$out/few_fit_$kind.ply" --set frames --close-ups --enlarged "$few/$kind"
+done
 [ -f "$out/srgs.ply" ] || methods/srgs/train.sh "$photos" "$out/srgs.ply"
 for kind in swinir seedvr2; do
   [ -f "$out/splatsure_$kind.ply" ] || methods/splatsure/train.sh "$photos" "$kind" "$out/splatsure_$kind.ply"
@@ -74,7 +85,7 @@ done
 
 splats=()
 for splat in low low_large anchorsplat refit_bicubic refit_swinir refit_seedvr2 fit_swinir fit_seedvr2 small_only srgs splatsure_swinir splatsure_swinir_all \
-  splatsure_seedvr2 splatsure_seedvr2_all ceiling refit_true; do splats+=("$splat=$out/$splat.ply"); done
+  splatsure_seedvr2 splatsure_seedvr2_all ceiling refit_true few_low few_low_large few_fit_swinir few_fit_seedvr2 few_fit_true; do splats+=("$splat=$out/$splat.ply"); done
 python tools/compare_splats.py "$data" "$out/comparison" "${splats[@]}"
 extra=()
 [ -f "$root/work/rocketbox-renders/$other/transforms_face.json" ] && extra=(--other "$root/work/rocketbox-renders/$other")

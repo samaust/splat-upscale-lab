@@ -88,7 +88,7 @@ def shrink(path, size):
     return small[..., :3], small[..., 3:]
 
 
-def make(data, out_dir, name, size, points=10_000, average=False):
+def make(data, out_dir, name, size, points=10_000, average=False, every=1):
     import imageio_ffmpeg
     from fit_splat import starting_points
     from splats import load_views
@@ -96,6 +96,8 @@ def make(data, out_dir, name, size, points=10_000, average=False):
     out_dir = Path(out_dir)
     views = load_views(data, name, size)
     info = json.loads((Path(data) / f"transforms_{name}.json").read_text())
+    info["frames"] = info["frames"][::every]
+    views = {**views, **{k: views[k][::every] for k in ("color", "alpha", "viewmats", "Ks")}}
     if len({f.get("camera_angle_x", info["camera_angle_x"]) for f in info["frames"]}) > 1:
         raise ValueError("The photos must all have the same zoom")
     (out_dir / "frames").mkdir(parents=True, exist_ok=True)
@@ -141,13 +143,14 @@ def main(argv=None):
     command.add_argument("--set", default="mixed")
     command.add_argument("--size", type=int, default=256)
     command.add_argument("--shrink", choices=["bicubic", "average"], default="bicubic", help="how to reduce the photos")
+    command.add_argument("--every", type=int, default=1, help="5 takes only every fifth photo")
     command = commands.add_parser("add")
     command.add_argument("out_dir", help="folder made by `make`")
     command.add_argument("enlarged", help="folder with one larger PNG for each frame, in the same order")
     command.add_argument("name")
     args = parser.parse_args(argv)
     if args.command == "make":
-        print(f"{make(args.data, args.out_dir, args.set, args.size, average=args.shrink == 'average')} photos in {args.out_dir}")
+        print(f"{make(args.data, args.out_dir, args.set, args.size, average=args.shrink == 'average', every=args.every)} photos in {args.out_dir}")
     else:
         add(args.out_dir, args.enlarged, args.name)
 
