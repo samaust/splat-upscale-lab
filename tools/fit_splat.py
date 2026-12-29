@@ -11,10 +11,11 @@ import torch
 from splats import DEVICE, load_views, render, save_ply, ssim
 
 
-def starting_points(views, count, seed=0, agree=1.0):
+def starting_points(views, count, seed=0, agree=1.0, close_ups=False):
     """Random points that fall inside the subject's outline in every view, or in this share of them.
 
     Where some views do not show everything, a point must be inside the outline of those that show it, at least half.
+    With `close_ups`, a view where the subject runs out of the picture says nothing about points outside the picture.
     """
     generator = torch.Generator(device=DEVICE).manual_seed(seed)
     c2w = torch.linalg.inv(views["viewmats"])
@@ -23,6 +24,8 @@ def starting_points(views, count, seed=0, agree=1.0):
     project = torch.eye(3, device=DEVICE)[None] - axes[:, :, None] * axes[:, None, :]
     center = torch.linalg.solve(project.sum(0), (project @ origins[:, :, None]).sum(0))[:, 0]
     reach = (origins - center).norm(dim=1).max() * torch.tan(torch.tensor(views["fov"] / 2))
+    edge = torch.cat([views["alpha"][:, [0, -1]].flatten(1), views["alpha"][:, :, [0, -1]].flatten(1)], 1)
+    cut_off = (edge > 0.5).any(1) & close_ups
     kept, total = [], 0
     for _ in range(200):
         points = center + (torch.rand(200_000, 3, device=DEVICE, generator=generator) * 2 - 1) * reach
@@ -38,7 +41,7 @@ def starting_points(views, count, seed=0, agree=1.0):
             if "known" in views:
                 shown = inside & views["known"][i][xy[:, 1], xy[:, 0], 0]
                 seen, good = seen + shown, good | ~shown
-            missed = missed + ~good
+            missed = missed + ~(good | (cut_off[i] & ~inside))
             left = missed <= allowed
             points, seen, missed = points[left], seen[left], missed[left]
         if "known" in views:
@@ -109,9 +112,9 @@ def shuffled(count, steps):
         yield order.pop()
 
 
-def first_splat(views, points, sh_degree, seed=0, agree=1.0):
+def first_splat(views, points, sh_degree, seed=0, agree=1.0, close_ups=False):
     """Grey Gaussians that fill the subject's outline."""
-    means = starting_points(views, points, seed, agree)
+    means = starting_points(views, points, seed, agree, close_ups)
     nearest = torch.cat([torch.cdist(chunk, means).topk(4, largest=False).values[:, 1:] for chunk in means.split(2000)])
     return {
         "means": means,
@@ -123,9 +126,9 @@ def first_splat(views, points, sh_degree, seed=0, agree=1.0):
     }
 
 
-def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0):
+def fit(views, steps, points, sh_degree=3, sh_every=1000, log_every=1000, seed=0, close_ups=False):
     torch.manual_seed(seed)
-    trainer = Trainer(first_splat(views, points, sh_degree, seed), steps, scene_scale(views["viewmats"]))
+    trainer = Trainer(first_splat(views, points, sh_degree, seed, close_ups=close_ups), steps, scene_scale(views["viewmats"]))
     for step, i in enumerate(shuffled(len(views["color"]), steps)):
         # A new background each time, so transparency cannot hide in one colour.
         background = torch.rand(3, device=DEVICE)
@@ -146,8 +149,10 @@ def main():
     parser.add_argument("--size", type=int, help="reduce the images to this many pixels")
     parser.add_argument("--steps", type=int, default=15_000)
     parser.add_argument("--points", type=int, default=10_000)
+    parser.add_argument("--close-ups", action="store_true", help="some views show only a part of the subject")
     args = parser.parse_args()
-    save_ply(args.output, fit(load_views(args.data, args.set, args.size), args.steps, args.points))
+    save_ply(args.output, fit(load_views(args.data, args.set, args.size), args.steps, args.points,
+                              close_ups=args.close_ups))
 
 
 if __name__ == "__main__":

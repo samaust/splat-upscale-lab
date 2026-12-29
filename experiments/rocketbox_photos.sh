@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Upscale a splat with its original photos: SRGS, SplatSuRe and simpler ways.  experiments/rocketbox_photos.sh [CHARACTER]
+# Needs tools/setup.sh and the setups of anchorsplat, video_upscale, srgs and splatsure in methods/.
+# Finished steps are skipped. Optional: RENDER_THREADS=N, STEPS=30000 (of SRGS and SplatSuRe).
+#
+# 120 photos of 256 pixels: half show the whole body, a quarter the upper body and a quarter the head, all with one
+# zoom. So a pixel covers 4 times less of the face in the nearest photos than in the farthest, and SplatSuRe should
+# need AI on the legs but not on the face. Everything is scored on true views of 1024 pixels.
+#
+#   low          fitted to the small photos: the splat to improve
+#   anchorsplat  low, upscaled without its photos
+#   refit_*      low, refitted to enlarged photos with tools/refine_splat.py, which also checks the small ones
+#   srgs         made anew by SRGS, which enlarges the photos with SwinIR and trusts them everywhere
+#   splatsure_*  made anew by SplatSuRe, with photos enlarged by SwinIR or by SeedVR2, one by one
+#   ..._all, small_only   the same program with the enlarged photos everywhere, or nowhere
+#   ceiling      fitted to the photos at 1024 pixels
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+name="${1:-Male_Adult_13}"
+other="${OTHER:-Male_Adult_02}"  # yardstick for the likeness score
+data="$root/work/rocketbox-renders/$name"
+out="$root/outputs/rocketbox/$name/photos"
+photos="$root/work/rocketbox-photos/$name"
+export PATH="$root/work/tools-venv/bin:$PATH"
+cd "$root"
+for method in anchorsplat seedvr2 srgs splatsure; do
+  [ -d "work/$method" ] || { echo "Run the setup of $method first" >&2; exit 1; }
+done
+mkdir -p "$out"
+
+sets=()
+for set in test face mixed; do [ -f "$data/transforms_$set.json" ] || sets+=("$set"); done
+if [ "${#sets[@]}" -gt 0 ]; then
+  source_dir="work/rocketbox"
+  [ -d "$source_dir/.git" ] || git clone --depth 1 --filter=blob:none --no-checkout \
+    https://github.com/microsoft/Microsoft-Rocketbox "$source_dir"
+  git -C "$source_dir" checkout HEAD -- "Assets/Avatars/Adults/$name"
+  if [ ! -d work/blender-venv ]; then
+    uv venv --python 3.11 work/blender-venv
+    VIRTUAL_ENV="$root/work/blender-venv" uv pip install bpy==5.0.1 numpy
+  fi
+  work/blender-venv/bin/python data/rocketbox/render.py "$source_dir/Assets/Avatars/Adults/$name" "$data" \
+    --threads "${RENDER_THREADS:-0}" --sets "${sets[@]}"
+fi
+
+[ -f "$photos/colmap/sparse/0/points3D.ply" ] || python tools/photo_set.py make "$data" "$photos" --set mixed --size 256
+[ -d "$photos/bicubic" ] || python tools/enlarge_frames.py "$photos" "$photos/bicubic"
+[ -d "$photos/swinir" ] || work/srgs/venv/bin/python methods/srgs/enlarge.py "$photos" "$photos/swinir"
+[ -d "$photos/seedvr2" ] || BATCH=1 OVERLAP=0 methods/video_upscale/upscale.sh "$photos" "$photos/seedvr2"
+for kind in swinir seedvr2; do
+  [ -d "$photos/colmap/images_$kind" ] || python tools/photo_set.py add "$photos" "$photos/$kind" "$kind"
+done
+
+[ -f "$out/low.ply" ] || python tools/fit_splat.py "$data" "$out/low.ply" --set mixed --size 256 --close-ups
+[ -f "$out/ceiling.ply" ] || python tools/fit_splat.py "$data" "$out/ceiling.ply" --set mixed --close-ups
+[ -f "$out/anchorsplat.ply" ] || methods/anchorsplat/upscale.sh "$out/low.ply" "$out/anchorsplat.ply" 20x
+for kind in bicubic swinir seedvr2; do
+  [ -f "$out/refit_$kind.ply" ] ||
+    python tools/refine_splat.py "$out/low.ply" "$out/refit_$kind.ply" "$photos=$photos/$kind"
+done
+[ -f "$out/srgs.ply" ] || methods/srgs/train.sh "$photos" "$out/srgs.ply"
+for kind in swinir seedvr2; do
+  [ -f "$out/splatsure_$kind.ply" ] || methods/splatsure/train.sh "$photos" "$kind" "$out/splatsure_$kind.ply"
+  [ -f "$out/splatsure_${kind}_all.ply" ] || USE=all methods/splatsure/train.sh "$photos" "$kind" "$out/splatsure_${kind}_all.ply"
+done
+[ -f "$out/small_only.ply" ] || USE=none methods/splatsure/train.sh "$photos" swinir "$out/small_only.ply"
+
+splats=()
+for splat in low anchorsplat refit_bicubic refit_swinir refit_seedvr2 small_only srgs splatsure_swinir splatsure_swinir_all \
+  splatsure_seedvr2 splatsure_seedvr2_all ceiling; do splats+=("$splat=$out/$splat.ply"); done
+python tools/compare_splats.py "$data" "$out/comparison" "${splats[@]}"
+extra=()
+[ -f "$root/work/rocketbox-renders/$other/transforms_face.json" ] && extra=(--other "$root/work/rocketbox-renders/$other")
+python tools/likeness.py "$data" "${extra[@]}" "${splats[@]}" | tee "$out/comparison/likeness.md"

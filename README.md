@@ -11,8 +11,8 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
 | [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Works: complete from above, but the face stays soft. With a video, it adds the top that the video does not show |
 | [EDGAR](methods/edgar): repairs views from all around the front | the splat and 1 photo | Works: the sides are clean and the person stays the same, softer than Qwen's. Cleanest after Qwen |
-| [SplatSuRe](https://github.com/pranav-asthana/SplatSuRe) | the original photos | Planned |
-| [SRGS](https://github.com/XiangFeng66/SRGS) | the original photos | Planned, as a baseline |
+| [SplatSuRe](methods/splatsure): AI detail only where no nearer photo exists | the original photos | Written, not yet run |
+| [SRGS](methods/srgs): enlarges every photo, the simplest of its kind | the original photos | Written, not yet run |
 
 Results on a low-resolution splat of a person: [AnchorSplat](experiments/results/rocketbox.md), [video upscaling](experiments/results/rocketbox_video.md), [real close-ups](experiments/results/rocketbox_closeups.md), [one photo with AI side views](experiments/results/rocketbox_single_photo.md), [one photo with EDGAR](experiments/results/rocketbox_edgar.md), [ordinary photos with unknown cameras](experiments/results/rocketbox_snapshots.md).
 
@@ -22,7 +22,7 @@ From four pictures and AI clips: [one orbit and four clips over and under](exper
 
 ## Next steps
 
-1. **SRGS and SplatSuRe.** Both enlarge the original photos and refit the splat. SplatSuRe adds AI detail only where no closer photo exists, so it needs a new test set with photos from mixed distances.
+1. **SRGS and SplatSuRe.** Both enlarge the original photos and fit a new splat. [SplatSuRe](methods/splatsure) adds AI detail only where no nearer photo exists. `experiments/rocketbox_photos.sh` compares both with simpler ways, on 120 small photos from three distances. Not yet run.
 2. **A fair scoreboard.** The scores against the truth come from one character, or two for EDGAR, and mostly from one run each. More characters, a splat made by AI, repeated runs, and one table with every method.
 3. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best.
 
