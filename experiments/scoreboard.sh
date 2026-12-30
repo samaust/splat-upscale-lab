@@ -9,20 +9,24 @@
 #   low, low_filled, anchorsplat, seedvr2       from the splat alone; `low` is the splat to improve
 #   photo1, photo1_edgar, _qwen, _qwen_edgar    from anchorsplat and one sharp photo of the face
 #   photos3, photos3_edgar                      from anchorsplat and three
+#   photos3_body                                the same with the body of seedvr2 around the head
+#   seedvr2_photos3                             the same from seedvr2 alone, without anchorsplat
 #   drawn_large, srgs, splatsure                from the 120 small photos, without the splat
 #   ceiling                                     fitted to the same 120 photos at full size
 #
 # Optional:
 #   RUNS="1 2"         the seeds
-#   PARTS="..."        some of: prepare start splat photo qwen originals score. All others need `prepare` and `start`.
+#   PARTS="..."        some of: prepare start splat photo combined qwen originals score. All others need `prepare` and `start`,
+#                      and `combined` needs `splat`
 #                      `splat`, `photo` and `originals` can run side by side; `qwen` needs 41 GB of GPU memory for itself
+#   ONLY="..."         make only these splats, such as "low anchorsplat photos3"; what they are made from must be there too
 #   RENDER_THREADS=N   limits Blender's CPU threads
 # Finished steps are skipped. A method that fails is reported at the end and does not stop the others.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 characters=("$@")
 [ $# -gt 0 ] || characters=(Male_Adult_13 Female_Adult_01 Male_Adult_12 Female_Adult_15)
-parts=" ${PARTS:-prepare start splat photo qwen originals score} "
+parts=" ${PARTS:-prepare start splat photo combined qwen originals score} "
 results="$root/outputs/scoreboard"
 export PATH="$root/work/tools-venv/bin:$PATH"
 cd "$root"
@@ -33,6 +37,7 @@ part() { [[ "$parts" == *" $1 "* ]]; }
 make() {  # NAME COMMAND...   Makes $out/NAME.ply. OUT in the command stands for the file to write.
   local name="$1" target="$out/$1.ply" new="$out/$1.new.ply" began=$SECONDS command=() word; shift
   [ ! -f "$target" ] || return 0
+  [[ -z "${ONLY:-}" || " $ONLY " == *" $name "* ]] || return 0
   for word in "$@"; do [ "$word" != OUT ] || word="$new"; command+=("$word"); done
   echo "== $character, run $seed: $name"
   if "${command[@]}" && mv "$new" "$target"; then  # a file that is only half written never counts as finished
@@ -58,6 +63,9 @@ prepare() {
       --threads "${RENDER_THREADS:-0}"
   fi
   [ -f "$photos/colmap/sparse/0/points3D.ply" ] || python tools/photo_set.py make "$data" "$photos" --set train --size 256
+}
+
+enlarge() {  # the small photos, for srgs and splatsure
   if [ ! -f "$photos/enlarged" ]; then
     local began=$SECONDS
     work/srgs/venv/bin/python methods/srgs/enlarge.py "$photos" "$photos/swinir"
@@ -72,16 +80,16 @@ seedvr2() {  # OUTPUT.ply
   python tools/refine_splat.py "$out/low.ply" "$1" "$film=$film-large" --seed "$seed"
 }
 
-sharpen() {  # NAME [options]
+sharpen() {  # NAME [options]   START is the splat to begin with
   local name="$1"; shift
-  make "$name" python tools/sharpen_face.py "$out/anchorsplat.ply" OUT --photos "$data/closeup" --distance 1.7 \
+  make "$name" python tools/sharpen_face.py "$out/${START:-anchorsplat}.ply" OUT --photos "$data/closeup" --distance 1.7 \
     --original "$out/low.ply" --film "$out/work/film" --work-dir "$out/work/$name" --seed "$seed" "$@"
 }
 
 score() {
   local splats=() name
   for name in low low_filled anchorsplat seedvr2 photo1 photo1_edgar photo1_qwen photo1_qwen_edgar photos3 photos3_edgar \
-    drawn_large srgs splatsure ceiling; do
+    photos3_body seedvr2_photos3 drawn_large srgs splatsure ceiling; do
     [ ! -f "$out/$name.ply" ] || splats+=("$name=$out/$name.ply")
   done
   [ "${#splats[@]}" -gt 0 ] || return 0
@@ -119,11 +127,16 @@ for seed in ${RUNS:-1 2}; do  # every character once before any of them twice, s
       sharpen photos3 --use 0 1 2
       sharpen photos3_edgar --use 0 1 2 --side-views ai --model edgar
     fi
+    if part combined; then
+      sharpen photos3_body --use 0 1 2 --body "$out/seedvr2.ply"
+      START=seedvr2 sharpen seedvr2_photos3 --use 0 1 2
+    fi
     if part qwen; then
       sharpen photo1_qwen --use 0 --model qwen
       sharpen photo1_qwen_edgar --use 0 --model edgar --views-from "$out/photo1_qwen.ply"
     fi
     if part originals; then
+      enlarge
       make drawn_large python tools/fit_splat.py "$photos" OUT --set frames --draw-size 1024 --steps 30000 --seed "$seed"
       make srgs env SEED="$seed" methods/srgs/train.sh "$photos" OUT
       mkdir -p "$out/seconds"

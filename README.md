@@ -29,7 +29,7 @@ From four pictures and AI clips: [one orbit and four clips over and under](exper
 
 ## Next steps
 
-1. **A sharp body and a sharp face together.** In [the scoreboard](experiments/results/scoreboard.md) SeedVR2 made the best body from the splat alone, and three photos the best face. Nobody has combined them yet: the photo methods still start from AnchorSplat.
+1. **A sharp body and a sharp face together.** In [the scoreboard](experiments/results/scoreboard.md) SeedVR2 made the best body from the splat alone, and three photos the best face. `tools/sharpen_face.py --body` can now combine them: everything outside the head comes from another splat. It is tested on a tiny scene only, and `experiments/scoreboard.sh` has a part for the real test.
 2. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best in the scoreboard.
 3. **Arms that move.** Sleeves and hands stay blurred in a [fit to a video](experiments/results/sharper_face.md), because only the body and the head can move. More sharpness for the whole person needs arms that can move too.
 4. **A splat made by AI as the start** of the scoreboard. So far it is one fitted to small photos.
@@ -165,6 +165,7 @@ python tools/sharpen_face.py finer.ply frames.ply --photos frames/*.png --same-z
 | `--tries 4` | More tries per AI view, about 2.5 minutes each with `qwen` |
 | `--views-from SPLAT` | Draw the views for the AI from another splat in the same place, for example the result of another way |
 | `--reuse-views` | Refit again without making the AI views again |
+| `--body other.ply` | Take everything but the head from another splat of the same person, for example from SeedVR2. Not yet tested on a real splat |
 | `--original low.ply` | The splat from before upscaling, which the body must still match |
 
 `--help` lists the rest.
@@ -190,7 +191,13 @@ This takes about 15 minutes after the installs, on an RTX A5000.
 - **Two runs of everything**, from the first splat on, each with its own random numbers. Earlier repeats here used the same ones, so they showed too little of what is chance.
 - **The rule is fixed beforehand:** the best average wins, for likeness, face LPIPS and body LPIPS. Another method is clearly behind only if its best run is worse than the winner's worst run for every character.
 
-It needs `tools/setup.sh` and the setups of `anchorsplat`, `video_upscale`, `side_views`, `edgar`, `srgs` and `splatsure`, and a GPU with 48 GB. With `PARTS`, several parts can run side by side. `RUNS=1 experiments/scoreboard.sh Male_Adult_12` makes only a part of it. The table is written to `outputs/scoreboard/scoreboard.md`, and `tools/scoreboard.py` makes it again from the scores.
+It needs `tools/setup.sh` and the setups of `anchorsplat`, `video_upscale`, `side_views`, `edgar`, `srgs` and `splatsure`, and a GPU with 48 GB. With `PARTS`, several parts can run side by side, and `ONLY` limits it to some splats. `RUNS=1 experiments/scoreboard.sh Male_Adult_12` makes only a part of it. The part `combined` came later and has no results yet. It joins the head of three photos with the body of SeedVR2, and needs only 24 GB, `anchorsplat` and `video_upscale`:
+
+```bash
+ONLY="low anchorsplat seedvr2 photos3 photos3_body seedvr2_photos3" PARTS="prepare start splat photo combined score" experiments/scoreboard.sh
+```
+
+The table is written to `outputs/scoreboard/scoreboard.md`, and `tools/scoreboard.py` makes it again from the scores.
 
 All photos are taken from the same distance here. SplatSuRe is made for photos from different distances, so see [its own test](experiments/results/rocketbox_photos.md) as well.
 
