@@ -20,17 +20,25 @@
 #                      and `combined` needs `splat`
 #                      `splat`, `photo` and `originals` can run side by side; `qwen` needs 41 GB of GPU memory for itself
 #   ONLY="..."         make only these splats, such as "low anchorsplat photos3"; what they are made from must be there too
+#   SIZE=1024          pixels of the true pictures and of everything that is upscaled. The start has a quarter of that
+#   RESULTS=FOLDER     instead of outputs/scoreboard
 #   RENDER_THREADS=N   limits Blender's CPU threads
+# Characters named HSR... are scans of real people, see data/scans and experiments/real_scans.sh.
 # Finished steps are skipped. A method that fails is reported at the end and does not stop the others.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 characters=("$@")
 [ $# -gt 0 ] || characters=(Male_Adult_13 Female_Adult_01 Male_Adult_12 Female_Adult_15)
 parts=" ${PARTS:-prepare start splat photo combined qwen originals score} "
-results="$root/outputs/scoreboard"
+results="$(realpath -m "${RESULTS:-$root/outputs/scoreboard}")"
+size="${SIZE:-1024}"; small=$((size / 4)); suffix=""; [ "$size" = 1024 ] || suffix="-$size"
 export PATH="$root/work/tools-venv/bin:$PATH"
 cd "$root"
 failed=()
+
+renders() {  # CHARACTER   The folder of its true pictures.
+  case "$1" in HSR*) echo "$root/work/scan-renders$suffix/$1" ;; *) echo "$root/work/rocketbox-renders$suffix/$1" ;; esac
+}
 
 part() { [[ "$parts" == *" $1 "* ]]; }
 
@@ -52,17 +60,26 @@ make() {  # NAME COMMAND...   Makes $out/NAME.ply. OUT in the command stands for
 prepare() {
   local source_dir="$root/work/rocketbox"
   if [ ! -f "$data/transforms_closeup.json" ]; then
-    [ -d "$source_dir/.git" ] || git clone --depth 1 --filter=blob:none --no-checkout \
-      https://github.com/microsoft/Microsoft-Rocketbox "$source_dir"
-    git -C "$source_dir" checkout HEAD -- "Assets/Avatars/Adults/$character"
     if [ ! -d work/blender-venv ]; then
       uv venv --python 3.11 work/blender-venv
       VIRTUAL_ENV="$root/work/blender-venv" uv pip install bpy==5.0.1 numpy
     fi
+    local options=(--size "$size" --threads "${RENDER_THREADS:-0}")
+    if [[ "$character" == HSR* ]]; then
+      data/scans/download.sh "$character"
+      work/blender-venv/bin/python data/scans/render_scan.py "work/scans/$character" "$data" --gpu "${options[@]}"
+      return
+    fi
+    [ -d "$source_dir/.git" ] || git clone --depth 1 --filter=blob:none --no-checkout \
+      https://github.com/microsoft/Microsoft-Rocketbox "$source_dir"
+    git -C "$source_dir" checkout HEAD -- "Assets/Avatars/Adults/$character"
     work/blender-venv/bin/python data/rocketbox/render.py "$source_dir/Assets/Avatars/Adults/$character" "$data" \
-      --threads "${RENDER_THREADS:-0}"
+      "${options[@]}"
   fi
-  [ -f "$photos/colmap/sparse/0/points3D.ply" ] || python tools/photo_set.py make "$data" "$photos" --set train --size 256
+}
+
+reduce() {  # the small photos, for everything
+  [ -f "$photos/colmap/sparse/0/points3D.ply" ] || python tools/photo_set.py make "$data" "$photos" --set train --size "$small"
 }
 
 enlarge() {  # the small photos, for srgs and splatsure
@@ -76,14 +93,14 @@ enlarge() {  # the small photos, for srgs and splatsure
 
 seedvr2() {  # OUTPUT.ply
   local film="$out/work/film"
-  [ -d "$film-large" ] || SEED="$seed" methods/video_upscale/upscale.sh "$film" "$film-large" || return 1
+  [ -d "$film-large" ] || SEED="$seed" methods/video_upscale/upscale.sh "$film" "$film-large" "$size" || return 1
   python tools/refine_splat.py "$out/low.ply" "$1" "$film=$film-large" --seed "$seed"
 }
 
 sharpen() {  # NAME [options]   START is the splat to begin with
   local name="$1"; shift
   make "$name" python tools/sharpen_face.py "$out/${START:-anchorsplat}.ply" OUT --photos "$data/closeup" --distance 1.7 \
-    --original "$out/low.ply" --film "$out/work/film" --work-dir "$out/work/$name" --seed "$seed" "$@"
+    --original "$out/low.ply" --film "$out/work/film" --work-dir "$out/work/$name" --resolution "$size" --seed "$seed" "$@"
 }
 
 score() {
@@ -98,8 +115,7 @@ score() {
   fi
   local other=() person
   for person in "${characters[@]}"; do  # the yardstick for the likeness
-    [ "$person" = "$character" ] || [ ! -f "work/rocketbox-renders/$person/transforms_face.json" ] ||
-      other=(--other "work/rocketbox-renders/$person")
+    [ "$person" = "$character" ] || [ ! -f "$(renders "$person")/transforms_face.json" ] || other=(--other "$(renders "$person")")
   done
   python tools/compare_splats.py "$data" "$out/scores" "${splats[@]}"
   python tools/likeness.py "$data" "${other[@]}" "${splats[@]}" --json "$out/scores/likeness.json"
@@ -107,17 +123,17 @@ score() {
 
 for seed in ${RUNS:-1 2}; do  # every character once before any of them twice, so that stopping early is still useful
   for character in "${characters[@]}"; do
-    data="$root/work/rocketbox-renders/$character"
-    photos="$root/work/scoreboard-photos/$character"
+    data="$(renders "$character")"
+    photos="$root/work/scoreboard-photos$suffix/$character"
     out="$results/$character/run_$seed"
     mkdir -p "$out"
-    if part prepare; then prepare; fi
+    if part prepare; then prepare; reduce; fi
     if part start; then
       make low python tools/fit_splat.py "$photos" OUT --set frames --seed "$seed"
-      make low_filled python tools/adjust_splat.py "$out/low.ply" OUT --fill-gaps "$data" --size 256
+      make low_filled python tools/adjust_splat.py "$out/low.ply" OUT --fill-gaps "$data" --size "$small"
       make anchorsplat methods/anchorsplat/upscale.sh "$out/low.ply" OUT 20x
       make ceiling python tools/fit_splat.py "$data" OUT --seed "$seed"
-      [ -f "$out/work/film/transforms_frames.json" ] || python tools/orbit_frames.py "$out/low.ply" "$out/work/film" ||
+      [ -f "$out/work/film/transforms_frames.json" ] || python tools/orbit_frames.py "$out/low.ply" "$out/work/film" --size "$small" ||
         failed+=("$character/run_$seed/film")
     fi
     if part splat; then make seedvr2 seedvr2 OUT; fi
@@ -137,7 +153,7 @@ for seed in ${RUNS:-1 2}; do  # every character once before any of them twice, s
     fi
     if part originals; then
       enlarge
-      make drawn_large python tools/fit_splat.py "$photos" OUT --set frames --draw-size 1024 --steps 30000 --seed "$seed"
+      make drawn_large python tools/fit_splat.py "$photos" OUT --set frames --draw-size "$size" --steps 30000 --seed "$seed"
       make srgs env SEED="$seed" methods/srgs/train.sh "$photos" OUT
       mkdir -p "$out/seconds"
       cp "$photos/enlarged" "$out/seconds/swinir"
