@@ -87,6 +87,17 @@ def test_three_real_photos(scene):
     assert not calls  # no AI involved
 
 
+def test_the_head_can_be_cut_finer(scene):
+    folder, run, error, calls = scene
+    before = splats.load_ply(folder / "in.ply")
+    center, radius = (0.0, 0.0, 0.3), 0.5  # around the four upper dots
+    where = ("--use", "0", "1", "2", "--center", *map(str, center), "--radius", str(radius))
+    plain, result = run(*where, "--steps", "10"), run(*where, "--finer", "8", "--steps", "10")
+    assert len(result["means"]) >= len(plain["means"]) + 20
+    outside = (result["means"] - torch.tensor(center)).norm(dim=1) > radius
+    assert torch.equal(result["means"][outside], before["means"][before["means"][:, 2] < 0])  # the body stays as it is
+
+
 def test_the_body_can_come_from_another_splat(scene):
     folder, run, error, calls = scene
     before = splats.load_ply(folder / "in.ply")

@@ -18,7 +18,7 @@ def write(root, character, run, likeness, lpips=None):
     folder.mkdir(parents=True)
     lpips = lpips or {m: 1 - v for m, v in likeness.items()}
     (folder / "scores.json").write_text(json.dumps({
-        m: {s: {"psnr": [20, 22], "ssim": [0.5, 0.5], "lpips": [v - 0.01, v + 0.01]} for s in ("test", "face")}
+        m: {s: {"psnr": [20, 22], "ssim": [0.5, 0.5], "texture": [0.2, 0.4], "lpips": [v - 0.01, v + 0.01]} for s in ("test", "face")}
         for m, v in lpips.items()}))
     (folder / "likeness.json").write_text(json.dumps({"a different person": 0.0, **likeness}))
 
@@ -88,6 +88,8 @@ for a in arguments:
     if a.endswith(".new.ply"):
         Path(a).write_text("splat")
 name = Path(arguments[0]).name if arguments else ""
+if arguments[1:] and arguments[1].endswith("film-large"):
+    Path(arguments[1]).mkdir(parents=True)
 if name == "compare_splats.py":
     Path(arguments[2]).mkdir(parents=True, exist_ok=True)
 if name == "likeness.py":
@@ -137,7 +139,7 @@ def test_the_script_makes_everything_twice_and_only_once(lab):
     # Both runs do the same, with their own seed in every program that has one.
     seeds = [c[c.index("--seed") + 1] if "--seed" in c else c[1] for c in commands
              if "--seed" in c or c[0] in ("train.sh",) or "film-large" in c[-2]]
-    assert len(seeds) == 30 and seeds == ["1"] * 15 + ["2"] * 15
+    assert len(seeds) == 34 and seeds == ["1"] * 17 + ["2"] * 17
     done, again = run()
     assert done.returncode == 0 and [Path(c[2]).name for c in again] == ["scoreboard.py"]  # only the table is made again
 
@@ -205,9 +207,10 @@ def test_the_script_gives_valid_options(lab, monkeypatch):
         "photo1": (1, "real", None, None), "photo1_edgar": (1, "ai", "edgar", "photos"),
         "photo1_qwen": (1, "ai", "qwen", "input"), "photo1_qwen_edgar": (1, "ai", "edgar", "photo1_qwen.ply"),
         "photos3": (3, "real", None, None), "photos3_edgar": (3, "ai", "edgar", "photos"),
-        "photos3_body": (3, "real", None, None), "seedvr2_photos3": (3, "real", None, None)}
+        "photos3_body": (3, "real", None, None), "photos3_body_finer": (3, "real", None, None), "seedvr2_photos3": (3, "real", None, None)}
     assert starts == {**dict.fromkeys(ways, ("anchorsplat.ply", None)), "photos3_body": ("anchorsplat.ply", "seedvr2.ply"),
-                      "seedvr2_photos3": ("seedvr2.ply", None)}
+                      "photos3_body_finer": ("anchorsplat.ply", "seedvr2_finer.ply"), "seedvr2_photos3": ("seedvr2.ply", None)}
+    assert sorted(c[c.index("--finer") + 1] for c in commands if "--finer" in c) == ["4", "4"]
 
 
 def test_with_seed_changes_what_a_script_fixes(tmp_path):

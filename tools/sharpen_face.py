@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from refine_splat import keep_changes_near, load_pair, load_photos, looked_at, perceptual_loss, refine
+from refine_splat import cut_finer, keep_changes_near, load_pair, load_photos, looked_at, perceptual_loss, refine, seen_by
 from splats import load_ply, save_ply
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,7 +95,9 @@ def options(argv=None):
     group.add_argument("--film", help="folder made by orbit_frames.py from that splat, to save time")
     group.add_argument("--steps", type=int, default=4000)
     group.add_argument("--shape-rate", type=float,
-                       help="how fast shapes change compared with colours (default: 0.1 up to 3 views, 1 for more)")
+                       help="how fast shapes change compared with colours (default: 0.1 up to 3 views, 0.4 with --finer, 1 for more)")
+    group.add_argument("--finer", type=float, metavar="PIXELS", help="first cut the head's Gaussians until none is wider than "
+                       "this in the photos; brings out pores and hair, but makes the splat larger")
     group.add_argument("--perceptual-weight", type=float, default=0.1)
     group.add_argument("--seed", type=int, default=0, help="another number repeats everything with other chances, also the AI views")
     group.add_argument("--resolution", type=int, default=1024, help="picture size for the match from afar")
@@ -257,9 +259,15 @@ def main(argv=None):
 
     def refit(photos):
         count = len(photos["color"])
-        rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
+        rate = args.shape_rate if args.shape_rate is not None else 1.0 if count > 3 else 0.4 if args.finer else 0.1
         print(f"Refitting to {count} views, shape rate {rate:g}")
-        result = refine(splat, pairs, args.steps, 1.0, perceptual, args.perceptual_weight, photos=photos,
+        start = splat
+        if args.finer:
+            sizes, directions = seen_by(splat, [(v, K, photos["size"]) for v, K in zip(photos["viewmats"], photos["Ks"])])
+            sizes[(splat["means"] - torch.tensor(center, device=sizes.device)).norm(dim=1) > radius] = torch.inf
+            start = cut_finer(splat, args.finer * sizes, directions)
+            print(f"Cut {len(splat['means']):,} Gaussians into {len(start['means']):,}")
+        result = refine(start, pairs, args.steps, 1.0, perceptual, args.perceptual_weight, photos=photos,
                         correct_cameras=args.correct_cameras, shape_rate=rate, seed=args.seed)
         return keep_changes_near(splat, result, center, radius)
 
