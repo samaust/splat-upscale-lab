@@ -25,7 +25,7 @@ From four pictures and AI clips: [one orbit and four clips over and under](exper
 
 ## Next steps
 
-1. **A fair scoreboard.** The scores against the truth come from one character, or two for EDGAR, and mostly from one run each. More characters, a splat made by AI, repeated runs, and one table with every method.
+1. **A fair scoreboard.** The scores against the truth come from one character, or two for EDGAR, and mostly from one run each. `experiments/scoreboard.sh` is ready to change that ([how](#the-scoreboard)), but has not run on a GPU yet. Still missing after that: a splat made by AI as the start.
 2. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best.
 3. **Arms that move.** Sleeves and hands stay blurred in a [fit to a video](experiments/results/sharper_face.md), because only the body and the head can move. More sharpness for the whole person needs arms that can move too.
 
@@ -176,6 +176,19 @@ experiments/rocketbox.sh Male_Adult_13
 
 This takes about 15 minutes after the installs, on an RTX A5000.
 
+## The scoreboard
+
+`experiments/scoreboard.sh` makes one table of every method that can be scored against the truth. Not run yet, so there are no results.
+
+- **Four characters:** Male_Adult_13 and Female_Adult_01, on whom the methods were set up, and Male_Adult_12 and Female_Adult_15, whom none of them has seen.
+- **The same start for all:** 120 photos of the whole person, reduced to 256 pixels, and a splat fitted to them. Some methods get one or three sharp photos of the face as well, and the table says so.
+- **Two runs of everything**, from the first splat on, each with its own random numbers. Earlier repeats here used the same ones, so they showed too little of what is chance.
+- **The rule is fixed beforehand:** the best average wins, for likeness, face LPIPS and body LPIPS. Another method is clearly behind only if its best run is worse than the winner's worst run for every character.
+
+It needs `tools/setup.sh` and the setups of `anchorsplat`, `video_upscale`, `side_views`, `edgar`, `srgs` and `splatsure`, and a GPU with 48 GB. With `PARTS`, several parts can run side by side. `RUNS=1 experiments/scoreboard.sh Male_Adult_12` makes only a part of it. The table is written to `outputs/scoreboard/scoreboard.md`, and `tools/scoreboard.py` makes it again from the scores.
+
+All photos are taken from the same distance here. SplatSuRe is made for photos from different distances, so see [its own test](experiments/results/rocketbox_photos.md) as well.
+
 ## Tools
 
 | Script | Use |
@@ -199,6 +212,8 @@ This takes about 15 minutes after the installs, on an RTX A5000.
 | `tools/side_views.py` | Draw a splat from beside a photo's camera |
 | `tools/pick_views.py` | Clean up AI-sharpened views and keep the most faithful ones |
 | `tools/likeness.py` | Score how much a person still looks like themselves |
+| `tools/scoreboard.py` | One table from the scores of several characters and runs, and which method wins reliably |
+| `tools/with_seed.py` | Run another project's script with other random numbers |
 
 ## Tests
 

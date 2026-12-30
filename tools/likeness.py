@@ -8,6 +8,8 @@ character's true renders as a yardstick. The model is FaceNet (facenet-pytorch, 
 trained on photos of real people, so use the score to compare splats, not as proof of identity.
 """
 import argparse
+import json
+from pathlib import Path
 
 import torch
 from splats import DEVICE, load_ply, load_views, render
@@ -37,6 +39,7 @@ def main():
     parser.add_argument("data")
     parser.add_argument("splats", nargs="+", metavar="NAME=PLY")
     parser.add_argument("--other", help="test set of a different character")
+    parser.add_argument("--json", type=Path, help="also write the overall scores to this file")
     args = parser.parse_args()
     from facenet_pytorch import InceptionResnetV1
 
@@ -53,12 +56,16 @@ def main():
         pictures = [render(splat, views["viewmats"][i], views["K"], views["size"], white)[0] for i in range(15)]
         rows.append((name, embed(model, torch.stack(pictures))))
     print("| Splat | Likeness | " + " | ".join(VIEWS) + " |\n| --- |" + " ---: |" * (len(VIEWS) + 1))
+    overalls = {}
     for name, embedding in rows:
         score = torch.nn.functional.cosine_similarity(reference, embedding)
         # The overall score leaves out 60 degrees, where face recognition is less reliable.
         overall = score[VIEWS["front"] + VIEWS["30 degrees"]].mean()
+        overalls[name] = overall.item()
         cells = [f"{score[views].mean().item():.3f}" for views in VIEWS.values()]
         print(f"| {name} | {overall.item():.3f} | " + " | ".join(cells) + " |")
+    if args.json:
+        args.json.write_text(json.dumps(overalls, indent=1))
 
 
 if __name__ == "__main__":

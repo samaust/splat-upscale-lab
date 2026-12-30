@@ -26,6 +26,7 @@ def main(argv=None):
     parser.add_argument("photo")
     parser.add_argument("out_dir")
     parser.add_argument("--seeds", type=int, default=1, help="tries per view")
+    parser.add_argument("--first-seed", type=int, default=0, help="for other tries than last time")
     parser.add_argument("--preprocessing", choices=("application", "training"), default="application",
                         help="how the photo's colours are scaled. EDGAR's authors trained with one way and made their "
                              "avatars with the other, which is the default here too")
@@ -51,7 +52,7 @@ def main(argv=None):
     with torch.inference_mode():
         person = model.encode_reference(tensor(args.photo, reference=True))
         for seed in range(args.seeds):
-            generator = torch.Generator(device=device).manual_seed(seed)
+            generator = torch.Generator(device=device).manual_seed(args.first_seed + seed)
             for path in paths:
                 picture = model(tensor(path), reference_features=person, generator=generator)[0]
                 picture = (picture.float().cpu().permute(1, 2, 0) * 0.5 + 0.5).clamp(0, 1) * 255

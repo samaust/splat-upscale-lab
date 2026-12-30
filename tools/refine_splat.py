@@ -80,8 +80,8 @@ GROW_STEPS = 3000  # 3DGS then makes everything see-through for a moment, after 
 
 
 def refine(splat, pairs, steps, original_weight=1.0, perceptual=None, perceptual_weight=0.0, crop=256, log_every=1000,
-           photos=None, photo_share=0.5, correct_cameras=False, shape_rate=1.0):
-    torch.manual_seed(0)
+           photos=None, photo_share=0.5, correct_cameras=False, shape_rate=1.0, seed=0):
+    torch.manual_seed(seed)
     white = torch.ones(3, device=DEVICE)
     trainer = Trainer(splat, steps, scene_scale(pairs[0]["viewmats"]), shape_rate, GROW_STEPS)
     frames = [(p, i) for p in pairs for i in range(len(p["viewmats"]))]
@@ -176,6 +176,7 @@ def main():
                         help="below 1, change mostly colours; for one or two photos, which say little about shape")
     parser.add_argument("--camera-error", type=float, nargs=2, metavar=("DEGREES", "CM"),
                         help="move the photos' cameras on purpose, to test how much that hurts")
+    parser.add_argument("--seed", type=int, default=0, help="another number takes the frames in another order")
     args = parser.parse_args()
     pairs = []
     for item in args.pairs:
@@ -187,7 +188,8 @@ def main():
     perceptual = perceptual_loss() if args.perceptual_weight else None
     before = load_ply(args.input)
     splat = refine(before, pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight,
-                   photos=photos, correct_cameras=args.correct_cameras, shape_rate=args.shape_rate)
+                   photos=photos, correct_cameras=args.correct_cameras, shape_rate=args.shape_rate,
+                   seed=args.seed)
     if args.only_near:
         splat = keep_changes_near(before, splat, args.only_near[:3], args.only_near[3])
     save_ply(args.output, splat)

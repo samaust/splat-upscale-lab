@@ -95,6 +95,7 @@ def options(argv=None):
     group.add_argument("--shape-rate", type=float,
                        help="how fast shapes change compared with colours (default: 0.1 up to 3 views, 1 for more)")
     group.add_argument("--perceptual-weight", type=float, default=0.1)
+    group.add_argument("--seed", type=int, default=0, help="another number repeats everything with other chances, also the AI views")
     group.add_argument("--resolution", type=int, default=1024, help="picture size for the match from afar")
     group.add_argument("--work-dir", help="for the film, the AI views and all tries (default: OUTPUT without .ply, plus _work)")
     args = parser.parse_args(argv)
@@ -188,7 +189,7 @@ def find_cameras(args, splat):
 def run_editor(args, views, photo, out_dir):
     painter = [] if args.method == "edgar" else ["--model", args.model, "--start", str(args.start)]
     subprocess.run([args.ai_python, str(ROOT / f"methods/{args.method}/sharpen.py"), str(views), str(photo), str(out_dir),
-                    "--seeds", str(args.tries), *painter], check=True)
+                    "--seeds", str(args.tries), "--first-seed", str(args.seed * args.tries), *painter], check=True)
 
 
 def add_side_views(args, shown, distance):
@@ -253,7 +254,7 @@ def main(argv=None):
         rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
         print(f"Refitting to {count} views, shape rate {rate:g}")
         result = refine(splat, pairs, args.steps, 1.0, perceptual, args.perceptual_weight, photos=photos,
-                        correct_cameras=args.correct_cameras, shape_rate=rate)
+                        correct_cameras=args.correct_cameras, shape_rate=rate, seed=args.seed)
         return keep_changes_near(splat, result, center, radius)
 
     if args.side_views == "ai":

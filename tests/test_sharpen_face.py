@@ -216,6 +216,20 @@ def test_a_folder_can_state_the_head_and_a_zoom_per_photo(scene):
     assert error(run("--use", "0", "--shape-rate", "1")) < 0.8 * before
 
 
+def test_a_seed_gives_other_tries_and_another_refit(scene, monkeypatch):
+    folder, run, error, calls = scene
+    first, same, other = (run("--use", "0", "1", "2", "--seed", seed)["means"] for seed in "001")
+    assert torch.equal(first, same) and not (first.shape == other.shape and torch.equal(first, other))
+    monkeypatch.undo()
+    commands = []
+    monkeypatch.setattr(sharpen_face.subprocess, "run", lambda command, check: commands.append(command))
+    for seed in "01":
+        args = sharpen_face.options([str(folder / "in.ply"), "out.ply", "--photos", str(folder / "data/closeup"), "--use", "0",
+                                     "--distance", "1", "--seed", seed, "--ai-python", sys.executable])
+        sharpen_face.run_editor(args, "views", "photo", "tries")
+    assert [c[c.index("--first-seed") + 1] for c in commands] == ["0", "2"]  # two tries each, none made twice
+
+
 def test_the_commands_in_the_readme_are_valid(tmp_path, monkeypatch):
     text = (Path(__file__).resolve().parents[1] / "README.md").read_text()
     commands = [shlex.split(line) for line in text.splitlines() if line.startswith("python tools/sharpen_face.py ")]
