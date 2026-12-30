@@ -195,6 +195,7 @@ def main():
     parser.add_argument("--close-ups", action="store_true", help="some views show only a part of the subject")
     parser.add_argument("--draw-size", type=int, help="e.g. 1024 for images of 256 pixels")
     parser.add_argument("--enlarged", help="folder with a larger version of each image, from an upscaler")
+    parser.add_argument("--seed", type=int, default=0, help="another number starts from other points, to see what is chance")
     args = parser.parse_args()
     views = load_views(args.data, args.set, args.size)
     pictures = load_enlarged(args.enlarged, views) if args.enlarged else None
@@ -202,9 +203,9 @@ def main():
     if size % views["size"]:
         parser.error(f"--draw-size must be a multiple of {views['size']}")
     if size > views["size"]:
-        splat = fit_large(views, size, args.steps, args.points, pictures, close_ups=args.close_ups)
+        splat = fit_large(views, size, args.steps, args.points, pictures, seed=args.seed, close_ups=args.close_ups)
     else:
-        splat = fit(views, args.steps, args.points, close_ups=args.close_ups)
+        splat = fit(views, args.steps, args.points, seed=args.seed, close_ups=args.close_ups)
     save_ply(args.output, splat)
 
 

@@ -82,6 +82,7 @@ def main():
     parser.add_argument("out_dir")
     parser.add_argument("--model", choices=MODELS, default="qwen")
     parser.add_argument("--seeds", type=int, default=2, help="tries per view")
+    parser.add_argument("--first-seed", type=int, default=0, help="for other tries than last time")
     parser.add_argument("--steps", type=int, help="denoising steps, instead of the model's usual number")
     parser.add_argument("--start", type=float, default=1.0, help="0 to 1; see above")
     parser.add_argument("--size", type=int, default=1024)
@@ -109,7 +110,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     for path, pair, prompt in zip(paths, pictures, prompts):
         for seed in range(args.seeds):
-            generator = torch.Generator("cpu").manual_seed(seed)
+            generator = torch.Generator("cpu").manual_seed(args.first_seed + seed)
             extra = paint_over(pipe, pair[0], args.start, settings["num_inference_steps"], generator) if args.start < 1 else {}
             picture = pipe(image=pair, height=args.size, width=args.size, generator=generator, **prompt, **settings,
                            **extra).images[0]
