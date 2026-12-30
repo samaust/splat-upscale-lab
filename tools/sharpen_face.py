@@ -90,6 +90,8 @@ def options(argv=None):
     group = parser.add_argument_group("refit")
     group.add_argument("--original", help="splat that the result must still match from afar: the one before "
                                           "upscaling, if there is one (default: the input)")
+    group.add_argument("--body", metavar="SPLAT", help="take everything outside --radius from this splat of the same "
+                       "person in the same place. The refit then also closes the seam between the two")
     group.add_argument("--film", help="folder made by orbit_frames.py from that splat, to save time")
     group.add_argument("--steps", type=int, default=4000)
     group.add_argument("--shape-rate", type=float,
@@ -121,6 +123,8 @@ def options(argv=None):
             parser.error("--fov, --ignore-exif and --same-zoom are for photos, not for a folder with known cameras")
         info = json.loads(cameras.read_text())
         count = len(info["frames"])
+    if args.body and not Path(args.body).is_file():
+        parser.error(f"--body: {args.body} is not found")
     args.use = args.use or list(range(count))
     if len(set(args.use)) < len(args.use) or not all(0 <= i < count for i in args.use):
         parser.error(f"--use takes different numbers from 0 to {count - 1}")
@@ -237,6 +241,8 @@ def main(argv=None):
     info = json.loads((args.photos.parent / f"transforms_{args.photos.name}.json").read_text())
     center, distance = head(photos, args.center or (None if args.distance else info.get("head")), args.distance)
     radius = args.radius or 1.2 * info.get("face_height", 0.2 / 1.2)
+    if args.body:
+        splat = keep_changes_near(load_ply(args.body), splat, center, radius)
     print(f"{len(args.use)} real photo(s), {args.side_views} side views, head at {' '.join(f'{c:.3f}' for c in center)}")
     orbit_dir = args.film
     if not orbit_dir:

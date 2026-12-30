@@ -71,6 +71,8 @@ def test_table_and_minutes(tmp_path):
     assert scoreboard.minutes("photo1", seconds) == pytest.approx(2.5)  # AnchorSplat first, and the average of 1 and 2
     assert scoreboard.minutes("splatsure", seconds) == pytest.approx(12)
     assert scoreboard.minutes("srgs", seconds) is None
+    seconds |= {"seedvr2": [240], "photos3_body": [30]}
+    assert scoreboard.minutes("photos3_body", seconds) == pytest.approx(5.5)  # AnchorSplat, SeedVR2 and the refit
 
 
 # Stands in for every program: notes the command, and writes the file that the script expects.
@@ -109,16 +111,17 @@ def lab(tmp_path):
         (root / name).write_text(fake)
         (root / name).chmod(0o755)
     (root / "experiments").mkdir()
-    shutil.copy(ROOT / "experiments/scoreboard.sh", root / "experiments")
+    for name in ("scoreboard.sh", "real_scans.sh"):
+        shutil.copy(ROOT / "experiments" / name, root / "experiments")
     for name in ("work/rocketbox-renders/Someone/transforms_closeup.json", "work/rocketbox-renders/Someone/closeup/000.png",
                  "work/scoreboard-photos/Someone/colmap/sparse/0/points3D.ply"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).touch()
     (root / "work/scoreboard-photos/Someone/enlarged").write_text("90\n")
 
-    def run(**settings):
+    def run(script="scoreboard.sh", who=("Someone",), **settings):
         log.write_text("")
-        done = subprocess.run(["bash", str(root / "experiments/scoreboard.sh"), "Someone"], capture_output=True, text=True,
+        done = subprocess.run(["bash", str(root / "experiments" / script), *who], capture_output=True, text=True,
                               env={**os.environ, **settings})
         return done, [json.loads(line) for line in log.read_text().splitlines()]
 
@@ -133,8 +136,8 @@ def test_the_script_makes_everything_twice_and_only_once(lab):
     assert made == set(scoreboard.METHODS)
     # Both runs do the same, with their own seed in every program that has one.
     seeds = [c[c.index("--seed") + 1] if "--seed" in c else c[1] for c in commands
-             if "--seed" in c or c[0] in ("train.sh",) or "film-large" in c[-1]]
-    assert len(seeds) == 26 and seeds == ["1"] * 13 + ["2"] * 13
+             if "--seed" in c or c[0] in ("train.sh",) or "film-large" in c[-2]]
+    assert len(seeds) == 30 and seeds == ["1"] * 15 + ["2"] * 15
     done, again = run()
     assert done.returncode == 0 and [Path(c[2]).name for c in again] == ["scoreboard.py"]  # only the table is made again
 
@@ -149,6 +152,37 @@ def test_a_failure_does_not_stop_the_rest(lab):
     assert done.returncode == 0 and len(commands) == 1
 
 
+def test_only_some_splats(lab):
+    root, run = lab
+    (root / "work/scoreboard-photos/Someone/enlarged").unlink()  # needs an AI that this part does without
+    wanted = {"low", "anchorsplat", "seedvr2", "photos3", "photos3_body", "seedvr2_photos3"}
+    done, _ = run(RUNS="1", ONLY=" ".join(wanted), PARTS="prepare start splat photo combined score")
+    assert done.returncode == 0, done.stderr
+    assert {p.stem for p in (root / "outputs/scoreboard/Someone/run_1").glob("*.ply")} == wanted
+
+
+def test_scans_of_real_people(lab):
+    root, run = lab
+    for name in ("work/blender-venv/bin/python", "data/scans/download.sh"):
+        (root / name).parent.mkdir(parents=True)
+        shutil.copy(root / "work/tools-venv/bin/python", root / name)
+    done, commands = run("real_scans.sh", who=())
+    assert done.returncode == 0, done.stderr
+    people = json.loads((ROOT / "data/scans/people.json").read_text())
+    assert {c[2] for c in commands if c[0] == "download.sh"} == set(people)
+    renders = [c[2:] for c in commands if "render_scan.py" in c[2]]
+    assert {Path(c[1]).name for c in renders} == {Path(c[2]).name for c in renders} == set(people)
+    assert all(c[c.index("--size") + 1] == "2048" for c in renders)
+    # Everything is twice as large as in the scoreboard, and nothing gets mixed up with it.
+    sizes = {(Path(c[2]).name, c[c.index(o) + 1]) for c in commands for o in ("--size", "--resolution") if o in c}
+    assert sizes == {("render_scan.py", "2048"), ("photo_set.py", "512"), ("orbit_frames.py", "512"), ("sharpen_face.py", "2048")}
+    assert [c[-1] for c in commands if str(c[-2]).endswith("film-large")] == ["2048"] * len(people)
+    for person in people:
+        made = {p.stem for p in (root / f"outputs/real_scans-2048/{person}/run_1").glob("*.ply")}
+        assert made == {"low", "anchorsplat", "seedvr2", "photos3", "photos3_body", "seedvr2_photos3"}
+    assert not (root / "outputs/scoreboard").exists()
+
+
 def test_the_script_gives_valid_options(lab, monkeypatch):
     pytest.importorskip("torch")
     pytest.importorskip("gsplat")
@@ -159,16 +193,21 @@ def test_the_script_gives_valid_options(lab, monkeypatch):
     data = root / "work/rocketbox-renders/Someone"
     (data / "transforms_closeup.json").write_text(json.dumps({"camera_angle_x": 0.2, "w": 64, "h": 64, "frames": [{}] * 8}))
     _, commands = run(RUNS="1")
-    ways = {}
+    ways, starts = {}, {}
     for command in commands:
         if command[2:] and command[2].endswith("sharpen_face.py"):
             way = sharpen_face.options([*command[3:], "--ai-python", sys.executable])
-            ways[Path(way.output).name.split(".")[0]] = (len(way.use), way.side_views, way.model if way.side_views == "ai" else None,
+            name = Path(way.output).name.split(".")[0]
+            starts[name] = (Path(way.input).name, Path(way.body).name if way.body else None)
+            ways[name] = (len(way.use), way.side_views, way.model if way.side_views == "ai" else None,
                                                          Path(way.views_from).name if way.views_from else None)
     assert ways == {
         "photo1": (1, "real", None, None), "photo1_edgar": (1, "ai", "edgar", "photos"),
         "photo1_qwen": (1, "ai", "qwen", "input"), "photo1_qwen_edgar": (1, "ai", "edgar", "photo1_qwen.ply"),
-        "photos3": (3, "real", None, None), "photos3_edgar": (3, "ai", "edgar", "photos")}
+        "photos3": (3, "real", None, None), "photos3_edgar": (3, "ai", "edgar", "photos"),
+        "photos3_body": (3, "real", None, None), "seedvr2_photos3": (3, "real", None, None)}
+    assert starts == {**dict.fromkeys(ways, ("anchorsplat.ply", None)), "photos3_body": ("anchorsplat.ply", "seedvr2.ply"),
+                      "seedvr2_photos3": ("seedvr2.ply", None)}
 
 
 def test_with_seed_changes_what_a_script_fixes(tmp_path):

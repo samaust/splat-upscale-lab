@@ -25,6 +25,8 @@ METHODS = {
     "photo1_qwen_edgar": ("1 photo + Qwen + EDGAR", "1 photo", True, ["photo1_qwen"]),
     "photos3": ("3 photos", "3 photos", False, ["anchorsplat"]),
     "photos3_edgar": ("3 photos + EDGAR", "3 photos", True, ["anchorsplat"]),
+    "photos3_body": ("3 photos, body from SeedVR2", "3 photos", True, ["anchorsplat", "seedvr2"]),
+    "seedvr2_photos3": ("3 photos, all from SeedVR2", "3 photos", True, ["seedvr2"]),
     "drawn_large": ("Drawn large while fitting", "original photos", False, []),
     "srgs": ("SRGS", "original photos", True, []),
     "splatsure": ("SplatSuRe", "original photos", True, ["swinir"]),  # the enlarged photos
@@ -113,13 +115,16 @@ def winners(scores):
 
 def minutes(method, seconds):
     """With everything that has to be made first, but without the splat to improve."""
-    total = 0
-    while method and method != "low":
-        if method not in seconds:
-            return None
-        total += mean(seconds[method])
-        method = next(iter(METHODS[method][3]), None) if method in METHODS else None
-    return total / 60
+    needed, waiting = set(), [method]
+    while waiting:
+        step = waiting.pop()
+        if step == "low" or step in needed:
+            continue
+        needed.add(step)
+        waiting += METHODS[step][3] if step in METHODS else []
+    if not needed <= seconds.keys():
+        return None
+    return sum(mean(seconds[step]) for step in needed) / 60
 
 
 def row(cells):

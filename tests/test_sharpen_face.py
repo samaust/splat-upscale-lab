@@ -87,6 +87,24 @@ def test_three_real_photos(scene):
     assert not calls  # no AI involved
 
 
+def test_the_body_can_come_from_another_splat(scene):
+    folder, run, error, calls = scene
+    before = splats.load_ply(folder / "in.ply")
+    body = {**before, "sh0": before["sh0"] - 0.1, "shN": torch.full((8, 3, 3), 0.1)}  # and less detailed colours
+    splats.save_ply(folder / "body.ply", body)
+    center, radius = (0.0, 0.0, 0.3), 0.5  # around the four upper dots
+    result = run("--use", "0", "1", "2", "--center", *map(str, center), "--radius", str(radius), "--body", str(folder / "body.ply"))
+    joined = refine_splat.keep_changes_near(body, before, center, radius)
+    lower = joined["means"][:, 2] < 0
+    outside = (result["means"] - torch.tensor(center)).norm(dim=1) > radius
+    assert lower.sum() == outside.sum() == 4 and len(outside) > 4
+    for name in body:  # the body is exactly the other splat's
+        assert torch.equal(result[name][outside], joined[name][lower])
+    assert (result["shN"][outside][:, :3] == 0.1).all() and not result["shN"][outside][:, 3:].any()
+    assert error(result) < error(joined)  # the photos improve the head
+    assert not calls
+
+
 def test_one_photo_gets_ai_side_views(scene):
     folder, run, error, calls = scene
     before = error(splats.load_ply(folder / "in.ply"))
@@ -188,6 +206,7 @@ def test_one_photo_without_ai(scene):
     (["--use", "0", "--distance", "2", "--model", "edgar", "--start", "0.9"], "blurry view"),
     (["--use", "0", "1", "--views-from", "x.ply"], "--side-views ai"),
     (["--use", "0", "--distance", "2", "--views-from", "x.ply"], "x.ply is not found"),
+    (["--use", "0", "1", "--body", "x.ply"], "x.ply is not found"),
     (["--use", "0", "--distance", "2", "--real-share", "1.5"], "between 0 and 1"),
 ])
 def test_wrong_options_are_explained(scene, capsys, extra, message):

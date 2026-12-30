@@ -148,6 +148,8 @@ def keep_changes_near(before, after, center, radius):
     """The refitted splat inside a sphere and the original one outside it."""
     center = torch.tensor(center, device=DEVICE)
     inside = {k: (s["means"] - center).norm(dim=1) <= radius for k, s in (("before", before), ("after", after))}
+    terms = max(s["shN"].shape[1] for s in (before, after))  # splats from two programs may differ in colour detail
+    before, after = ({**s, "shN": torch.nn.functional.pad(s["shN"], (0, 0, 0, terms - s["shN"].shape[1]))} for s in (before, after))
     return {k: torch.cat([before[k][~inside["before"]], after[k][inside["after"]]]) for k in before}
 
 

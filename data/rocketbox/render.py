@@ -100,13 +100,31 @@ def make_material(textures, name):
     return material
 
 
-def setup_render(samples, threads):
+def use_gpu():
+    """Turns on the first kind of GPU that works, and says whether there is one."""
+    preferences = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA"):
+        try:
+            preferences.compute_device_type = kind
+            preferences.get_devices()
+        except (TypeError, RuntimeError):
+            continue
+        found = [d for d in preferences.devices if d.type == kind]
+        for device in preferences.devices:
+            device.use = device in found
+        if found:
+            return True
+    return False
+
+
+def setup_render(samples, threads, gpu=False):
     scene = bpy.context.scene
     if threads:
         scene.render.threads_mode = "FIXED"
         scene.render.threads = threads
     scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
+    scene.cycles.device = "GPU" if gpu and use_gpu() else "CPU"
+    print(f"Rendering on the {scene.cycles.device}")
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = False
     scene.cycles.use_denoising = False
@@ -190,29 +208,27 @@ def render_set(scene, camera, out, name, directions, target, distance, fov, size
     (out / f"transforms_{name}.json").write_text(json.dumps(info, indent=1))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("character", help="Rocketbox folder, e.g. .../Avatars/Adults/Male_Adult_13")
-    parser.add_argument("out_dir")
+def picture_options(parser):
     parser.add_argument("--size", type=int, default=1024)
     parser.add_argument("--samples", type=int, default=32)
     parser.add_argument("--threads", type=int, default=0,
                         help="CPU threads; set it in a container that shows more cores than it grants")
+    parser.add_argument("--gpu", action="store_true", help="render on an NVIDIA GPU if there is one; for large pictures")
     parser.add_argument("--train", type=int, default=120)
     parser.add_argument("--test", type=int, default=20)
     parser.add_argument("--mixed", type=int, default=120)
     parser.add_argument("--sets", nargs="+", default=SETS, choices=[*SETS, "mixed"])
-    args = parser.parse_args()
 
+
+def render_all(args, low, high, face_center):
+    """All sets of someone who looks along -Y, from the corners of their box and the middle of the face."""
     out = Path(args.out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    low, high, head, nose = load_character(args.character)
-    scene, camera = setup_render(args.samples, args.threads)
+    scene, camera = setup_render(args.samples, args.threads, args.gpu)
 
     center = (low + high) / 2
     radius = np.linalg.norm(high - low) / 2
     body_distance = radius / math.sin(BODY_FOV / 2) * 1.02
-    face_center = np.array([nose[0], (nose[1] + head[1]) / 2, nose[2]])
     views = {
         "train": (spiral(args.train, -35, 65), center, body_distance, BODY_FOV),
         "test": (spiral(args.test, -25, 55, phase=1.0), center, body_distance, BODY_FOV),
@@ -223,6 +239,16 @@ def main():
     for name in args.sets:
         directions, target, distance, fov = views[name]
         render_set(scene, camera, out, name, directions, target, distance, fov, args.size)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("character", help="Rocketbox folder, e.g. .../Avatars/Adults/Male_Adult_13")
+    parser.add_argument("out_dir")
+    picture_options(parser)
+    args = parser.parse_args()
+    low, high, head, nose = load_character(args.character)
+    render_all(args, low, high, np.array([nose[0], (nose[1] + head[1]) / 2, nose[2]]))
 
 
 if __name__ == "__main__":
