@@ -15,7 +15,7 @@
 # Optional:
 #   RUNS="1 2"         the seeds
 #   PARTS="..."        some of: prepare start splat photo qwen originals score. All others need `prepare` and `start`.
-#                      `qwen` needs 41 GB of GPU memory and `photo` first; `splat`, `photo` and `originals` can run side by side
+#                      `splat`, `photo` and `originals` can run side by side; `qwen` needs 41 GB of GPU memory for itself
 #   RENDER_THREADS=N   limits Blender's CPU threads
 # Finished steps are skipped. A method that fails is reported at the end and does not stop the others.
 set -euo pipefail

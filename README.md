@@ -5,15 +5,19 @@ Trying various techniques for upscaling 3D Gaussian splats, and comparing them o
 | Method | Works from | Status |
 | --- | --- | --- |
 | [AnchorSplat](methods/anchorsplat) | the splat alone | Works, published scores reproduced |
-| [Video upscaling](methods/video_upscale), the SuperGaussian recipe with SeedVR2 | the splat alone | Works: sharper face, weaker likeness |
-| [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | Works best with photos: sharp and faithful from 3, but can damage the back of the head |
-| [AI-sharpened side views](methods/side_views): replaces missing close-ups | the splat and 1 photo | Works: clean from every side, slightly younger face |
+| [Video upscaling](methods/video_upscale), the SuperGaussian recipe with SeedVR2 | the splat alone | Works best from the splat alone: sharper face and body, but the likeness stays low |
+| [Real close-ups](experiments/rocketbox_closeups.sh): refit to a few sharp photos of the face | the splat and 1 to 8 photos | **Best face of all** from 3 photos, but can damage the back of the head |
+| [AI-sharpened side views](methods/side_views): replaces missing close-ups | the splat and 1 photo | Works best from 1 photo: clean from every side, slightly younger face |
 | [Whole video](tools/fit_video.py) of the person turning around | a rough splat and the video | Works best when there is a video: faithful from all sides |
 | [One AI orbit and four clips over and under](methods/multi_orbit) | 1 to 4 pictures | Works: complete from above, but the face stays soft. With a video, it adds the top that the video does not show |
-| [EDGAR](methods/edgar): repairs views from all around the front | the splat and 1 photo | Works: the sides are clean and the person stays the same, softer than Qwen's. Cleanest after Qwen |
-| [SplatSuRe](methods/splatsure): AI detail only where no nearer photo exists | the original photos | Works: the best AI method with photos, but almost as good without its AI |
-| [SRGS](methods/srgs): enlarges every photo, the simplest of its kind | the original photos | Works: good face, body no better than without AI |
-| [Drawing large while fitting](experiments/results/rocketbox_photos.md), without AI | the original photos | Works: as good as the AI methods with 120 photos, in 9 minutes |
+| [EDGAR](methods/edgar): repairs views from all around the front | the splat and 1 photo | Works: the sides are clean and the person stays the same, softer than Qwen's |
+| [SplatSuRe](methods/splatsure): AI detail only where no nearer photo exists | the original photos | Works: the best body. With close-ups among the photos, almost as good without its AI |
+| [SRGS](methods/srgs): enlarges every photo, the simplest of its kind | the original photos | Works: sharper face than without AI, but a weaker likeness, and the body is no better |
+| [Drawing large while fitting](experiments/results/rocketbox_photos.md), without AI | the original photos | Works: close to the AI methods with 120 photos, in 9 minutes |
+
+**Which one to use** is in [the scoreboard](experiments/results/scoreboard.md): every method on four characters, twice.
+
+![The four faces of the scoreboard from the side](experiments/results/scoreboard.jpg)
 
 **If you have the photos that the splat was made from, use them:** fit a new splat with `tools/fit_splat.py --draw-size` ([command and results](experiments/results/rocketbox_photos.md)). In the test that did far more than AnchorSplat, which has only the splat. The rest is for when they are gone, or show too little.
 
@@ -25,9 +29,10 @@ From four pictures and AI clips: [one orbit and four clips over and under](exper
 
 ## Next steps
 
-1. **A fair scoreboard.** The scores against the truth come from one character, or two for EDGAR, and mostly from one run each. `experiments/scoreboard.sh` is ready to change that ([how](#the-scoreboard)), but has not run on a GPU yet. Still missing after that: a splat made by AI as the start.
-2. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best.
+1. **A sharp body and a sharp face together.** In [the scoreboard](experiments/results/scoreboard.md) SeedVR2 made the best body from the splat alone, and three photos the best face. Nobody has combined them yet: the photo methods still start from AnchorSplat.
+2. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best in the scoreboard.
 3. **Arms that move.** Sleeves and hands stay blurred in a [fit to a video](experiments/results/sharper_face.md), because only the body and the head can move. More sharpness for the whole person needs arms that can move too.
+4. **A splat made by AI as the start** of the scoreboard. So far it is one fitted to small photos.
 
 To watch, as their code is not out yet: [SuperHead](https://github.com/humansensinglab/super-head) and [ConFi-GS](https://arxiv.org/abs/2605.24964).
 
@@ -49,15 +54,15 @@ The camera may also move, for example from the height of the face to above the h
 
 `tools/sharpen_face.py` works from ordinary photos of the person. It works out where each was taken from. If the sides are missing, AI can make them. There are five ways, from the same splat:
 
-| Way | Likeness, man | Woman | From the side | Time on an A40 | GPU memory |
+| Way | Likeness ↑ | Face LPIPS ↓ | From the side | Time on an A40 | GPU memory |
 | --- | ---: | ---: | --- | ---: | ---: |
-| [1 photo](#1-photo) | 0.88 to 0.90 | 0.84 | streaks on the cheek, ear and collar | 3 min | 3 GB |
-| [1 photo + EDGAR](#1-photo--edgar) | 0.91 to 0.93 | 0.84 | clean, a bit soft | about 6 min | 16 GB |
-| [1 photo + Qwen](#1-photo--qwen) | 0.91 | 0.86 | sharpest, small tears at the collar and nose | 14 min | 41 GB |
-| [1 photo + Qwen + EDGAR](#1-photo--qwen--edgar) | 0.93 | 0.86 | cleanest from 1 photo, slightly soft | about 18 min | 41 GB |
-| [3 real photos](#3-real-photos) | 0.95 to 0.96 | 0.94 | **best** | 3 min | 3 GB |
+| [1 photo](#1-photo) | 0.83 | 0.315 | streaks on the cheek, ear and collar | 3 min | 3 GB |
+| [1 photo + EDGAR](#1-photo--edgar) | 0.86 | 0.306 | clean, a bit soft | about 6 min | 16 GB |
+| [1 photo + Qwen](#1-photo--qwen) | 0.86 | 0.282 | sharpest from 1 photo, small tears at the collar and nose | 14 min | 41 GB |
+| [1 photo + Qwen + EDGAR](#1-photo--qwen--edgar) | 0.87 | 0.301 | cleanest from 1 photo, slightly soft | about 18 min | 41 GB |
+| [3 real photos](#3-real-photos) | **0.95** | **0.240** | **best** | 3 min | 3 GB |
 
-Take 3 real photos if you can. **On [a real man](experiments/results/real_person_one_photo.md)**, the AI made one photo cleaner but not more like him, because it can only guess his sides. With 3 real photos, EDGAR did help there ([command](#3-real-photos--edgar)). With a video, [fit the whole video](#test-data) instead. The likeness is with the true face of [two computer-generated people](experiments/results/rocketbox_edgar.md), where 1 is identical, from photos whose cameras were known exactly. Two equal runs differ by about 0.02.
+Take 3 real photos if you can. With only one, take Qwen, or EDGAR if the GPU is too small for it. **On [a real man](experiments/results/real_person_one_photo.md)**, the AI made one photo cleaner but not more like him, because it can only guess his sides. With 3 real photos, EDGAR did help there ([command](#3-real-photos--edgar)). With a video, [fit the whole video](#test-data) instead. The scores are averages over [four computer-generated people](experiments/results/scoreboard.md) and two runs, from photos whose cameras were known exactly. A likeness of 1 is the true face, and equal runs differ by about 0.01 to 0.02. The picture is from [an earlier test](experiments/results/rocketbox_edgar.md).
 
 ![Five ways to sharpen a face](experiments/results/rocketbox_edgar.jpg)
 
@@ -178,7 +183,7 @@ This takes about 15 minutes after the installs, on an RTX A5000.
 
 ## The scoreboard
 
-`experiments/scoreboard.sh` makes one table of every method that can be scored against the truth. Not run yet, so there are no results.
+`experiments/scoreboard.sh` makes one table of every method that can be scored against the truth ([results](experiments/results/scoreboard.md)). Four characters take about 10 hours on an A40.
 
 - **Four characters:** Male_Adult_13 and Female_Adult_01, on whom the methods were set up, and Male_Adult_12 and Female_Adult_15, whom none of them has seen.
 - **The same start for all:** 120 photos of the whole person, reduced to 256 pixels, and a splat fitted to them. Some methods get one or three sharp photos of the face as well, and the table says so.
