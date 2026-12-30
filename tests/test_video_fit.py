@@ -75,6 +75,18 @@ def test_shading_stays_with_the_room(person):
         assert (picture - expected).abs().max() < 2e-3
 
 
+def test_finer_drawings_are_averaged(person):
+    splat, view = doll(100), turning.View(CAMERA, (0, 0, 100, 100), 20)
+    fine = view.drawn_finer(4)
+    assert fine.finer == 4 and view.finer == 1 and view.drawn_finer(4, limit=50).finer == 2 and view.drawn_finer(4, 10).finer == 1
+    large = turning.View(CAMERA, (0, 0, 100, 100), 80)
+    black = torch.zeros(3)
+    ours, coverage, info = fine.draw(splat, person, 30.0, torch.zeros(12), black)
+    wanted = large.draw(splat, person, 30.0, torch.zeros(12), black)[0]
+    assert ours.shape == (20, 20, 3) and coverage.shape == (20, 20, 1) and fine.wider(0, 0, 2).height == 40
+    assert torch.allclose(ours, wanted.reshape(20, 4, 20, 4, 3).mean((1, 3)), atol=1e-4)
+
+
 def test_the_turn_and_the_pose_are_found(person):
     splat = doll()
     small, large = (turning.View(CAMERA, (0, 0, 100, 100), h) for h in (32, 48))
@@ -99,14 +111,15 @@ def test_the_turn_and_the_pose_are_found(person):
     assert (ours - true).norm(dim=1).mean() < 0.35 * (start - true).norm(dim=1).mean()
 
 
-def test_the_fit_improves_and_holds_the_first_pose(person):
+@pytest.mark.parametrize("finer", [1, 2])
+def test_the_fit_improves_and_holds_the_first_pose(person, finer):
     import fit_video
 
     truth = doll(300)
     start = {k: v.clone() for k, v in truth.items()}
     start["sh0"] = start["sh0"] - 0.25
     start["means"] = start["means"] + 0.01 * torch.randn(start["means"].shape, generator=torch.Generator().manual_seed(2))
-    view = turning.View(CAMERA, (0, 0, 100, 100), 24)
+    view = turning.View(CAMERA, (0, 0, 100, 100), 24).drawn_finer(finer)
     turns, views = torch.arange(6)[:, None] * torch.tensor([60.0, 0, 0, 0, 0]), [view] * 6
     poses = torch.zeros(6, 12)
     with torch.no_grad():

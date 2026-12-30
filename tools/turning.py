@@ -108,10 +108,20 @@ class Person:
         return self.way_of(Rotation.from_matrix(movement[:3, :3]), movement[:3, :3] @ axis + movement[:3, 3] - axis)
 
 
+def averaged(picture, finer):
+    """(H, W, C) with finer x finer pixels made into one."""
+    return picture if finer == 1 else torch.nn.functional.avg_pool2d(picture.permute(2, 0, 1)[None], finer)[0].permute(1, 2, 0)
+
+
 class View:
-    """A part of the camera's picture, reduced to the wanted size."""
+    """A part of the camera's picture, reduced to the wanted size.
+
+    With `finer`, each pixel is drawn as finer x finer smaller ones and averaged, as a camera does. A splat that is
+    fitted this way can hold more detail than one frame, and still looks right when it is seen larger.
+    """
 
     def __init__(self, camera, box, height, width=None):
+        self.finer = 1
         (self.x, self.y, right, bottom), focal = box, camera["focal"]
         self.box = tuple(int(v) for v in box)
         self.scale = height / (bottom - self.y)
@@ -133,9 +143,16 @@ class View:
         way = cv2.INTER_AREA if self.scale < 1 else cv2.INTER_LINEAR
         return cv2.resize(part, (self.width, self.height), interpolation=way)
 
+    def drawn_finer(self, finer, limit=2160):
+        """The same, but drawn as much finer as asked, up to a drawing of this many pixels in height."""
+        view = copy.copy(self)
+        view.finer = max(1, min(finer, limit // self.height))
+        return view
+
     def wider(self, x, y, finer=1):
         """The same with a margin on all sides, in pixels of this view, and then with finer pixels. Only for drawing."""
         view = copy.copy(self)
+        view.finer = 1
         view.width, view.height, view.K = (self.width + 2 * x) * finer, (self.height + 2 * y) * finer, self.K.clone()
         view.K[0, 2] += x
         view.K[1, 2] += y
@@ -144,6 +161,9 @@ class View:
 
     def draw(self, splat, person, way, pose, background):
         """Picture and coverage of the person in one frame, and gsplat's info."""
+        if self.finer > 1:
+            picture, alpha, info = self.wider(0, 0, self.finer).draw(splat, person, way, pose, background)
+            return averaged(picture, self.finer), averaged(alpha, self.finer), info
         quats = torch.nn.functional.normalize(splat["quats"], dim=1)
         points, quats, moved = person.move(way, pose, splat["means"], quats)
         rgb = splat["sh0"][:, 0] * SH0
