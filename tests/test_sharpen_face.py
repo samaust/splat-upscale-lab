@@ -87,7 +87,7 @@ def test_three_real_photos(scene):
     assert not calls  # no AI involved
 
 
-def test_small_gaussians_on_the_head(scene, monkeypatch):
+def test_small_gaussians_on_the_head(scene, monkeypatch, capsys):
     folder, run, error, calls = scene
     before = splats.load_ply(folder / "in.ply")
     center, radius = (0.0, 0.0, 0.3), 0.5  # around the four upper dots
@@ -101,7 +101,9 @@ def test_small_gaussians_on_the_head(scene, monkeypatch):
     monkeypatch.setattr(sharpen_face, "lay_surface", lay_surface)
     where = ("--use", "0", "1", "2", "--center", *map(str, center), "--radius", str(radius), "--steps", "10")
     assert len(run(*where)["means"]) == 8 and not asked
+    assert "shape rate 0.1\n" in capsys.readouterr().out
     result = run(*where, "--finer", "4")
+    assert "shape rate 0.03\n" in capsys.readouterr().out
     assert asked[0][:2] == (3, 4.0) and asked[0][2] == pytest.approx(center) and asked[0][3] == radius
     assert len(result["means"]) == 8 + 30
     outside = (result["means"] - torch.tensor(center)).norm(dim=1) > radius

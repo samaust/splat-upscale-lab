@@ -95,7 +95,8 @@ def options(argv=None):
     group.add_argument("--film", help="folder made by orbit_frames.py from that splat, to save time")
     group.add_argument("--steps", type=int, default=4000)
     group.add_argument("--shape-rate", type=float,
-                       help="how fast shapes change compared with colours (default: 0.1 up to 3 views, 1 for more)")
+                       help="how fast shapes change compared with colours (default: 0.1 up to 3 views, 1 for more; "
+                            "0.03 with --finer, whose small Gaussians crumble otherwise)")
     group.add_argument("--finer", type=float, metavar="PIXELS", help="first lay small Gaussians over the head, one for "
                        "every so many pixels of the photos; brings out pores and stubble, but makes the splat larger")
     group.add_argument("--perceptual-weight", type=float, default=0.1)
@@ -259,7 +260,8 @@ def main(argv=None):
 
     def refit(photos):
         count = len(photos["color"])
-        rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
+        usual = 0.03 if args.finer else 0.1 if count <= 3 else 1.0
+        rate = usual if args.shape_rate is None else args.shape_rate
         print(f"Refitting to {count} views, shape rate {rate:g}")
         start = splat
         if args.finer:

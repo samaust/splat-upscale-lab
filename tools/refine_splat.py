@@ -285,6 +285,15 @@ def look(there, points):
     return inside & there["good"][line, column], depth - there["z"][line, column]
 
 
+def in_the_way(there, points):
+    """Whether points cannot be there, because another photo sees past them: background, or a surface well behind them."""
+    n, (column, line, depth) = len(there["z"]), cells(there, points)
+    inside = (column >= 0) & (column < n) & (line >= 0) & (line < n) & (depth > 0)
+    covered, behind = look(there, points)
+    column, line = (v.nan_to_num(0).clamp(0, n - 1).long() for v in (column, line))
+    return inside & there["empty"][line, column] | covered & (behind < -0.015)
+
+
 def likeness_at(shift, here, rays, others, width):
     """How alike a small area around every cell looks in the other photos, from -1 to 1, with the surface moved by `shift`."""
     score, total = torch.zeros_like(here["z"]), sum(weight for _, weight in others)
@@ -363,8 +372,10 @@ def lay_surface(splat, photos, spacing, center, radius):
         color = pool((photos["color"][i] + 1 - photos["alpha"][i]).permute(2, 0, 1)[None], step)[0].permute(1, 2, 0)
         # A smooth depth, for a calm surface; only of what is solid.
         z, sure = spread(small[0], (small[1] > 0.999).float(), 9)
-        maps.append({"z": z, "solid": sure > 0.999, "color": color, "gray": color.mean(-1), "viewmat": viewmat,
-                     "K": K, "step": step})
+        # Background, with some room for cameras that are a little off.
+        empty = -torch.nn.functional.max_pool2d(photos["alpha"][i][None, ..., 0], step + 4, stride=step, padding=2)[0] > -0.02
+        maps.append({"z": z, "solid": sure > 0.999, "empty": empty, "color": color, "gray": color.mean(-1),
+                     "viewmat": viewmat, "K": K, "step": step})
     maps = meet(maps, center, radius)
 
     layers = []
@@ -376,6 +387,7 @@ def lay_surface(splat, photos, spacing, center, radius):
                 covered, behind = look(there, points)
                 its_front = (normals * torch.nn.functional.normalize(there["eye"] - points, dim=1)).sum(1)
                 keep &= ~(covered & (behind.abs() < 0.01) & (its_front > front + (0.03 if j > i else -0.03)))
+                keep &= ~in_the_way(there, points)
         points, normals = points[keep], normals[keep]
         width = (0.6 * step * here["z"][here["good"]][keep] / here["K"][0, 0]).log()
         layers.append({"means": points, "scales": torch.stack([width, width, width - 1], dim=1), "quats": facing(normals),

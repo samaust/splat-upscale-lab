@@ -326,6 +326,16 @@ def test_photos_find_the_true_depth():
         assert height_error(refine_splat.meet(maps, center, 0.3)) < 1.1 * before
 
 
+def test_points_that_another_photo_sees_past():
+    there = refine_splat.surface(ball_maps(1, 0.0, torch.ones(3, 1))[0], torch.zeros(3), 0.3)
+    there["empty"] = ~there["solid"]
+    towards = there["eye"] / there["eye"].norm()
+    side = torch.linalg.cross(towards, torch.tensor([0.0, 0, 1]))
+    points = torch.stack([0.15 * towards, 0.18 * towards, 0.1 * towards, 0.17 * side, 5 * side])
+    # On the ball, floating in front of it, inside it, beside it, and out of the picture.
+    assert refine_splat.in_the_way(there, points).tolist() == [False, True, False, True, False]
+
+
 def test_changes_can_be_limited_to_a_sphere():
     before = small_splat()
     after = {**before, "sh0": before["sh0"] + 1}

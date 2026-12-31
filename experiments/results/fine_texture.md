@@ -58,6 +58,15 @@ The run took 1.5 hours on an A40 and about $0.90. The matching itself adds only 
 
 Before that, the idea was checked on HSR0042-Body-003, where the scan tells the true skin. In place of AnchorSplat's fog, the start was the true surface, blurred, with waves of 3 mm added. The typical distance from the true skin fell from 1.48 to 0.77 mm. What stays wrong is mostly hair, ears, the sides of the nose, the rim of the hat, and the cheeks near the ears, which only one photo sees.
 
+## Since the second run: cleaner outlines
+
+**Not run on a GPU yet, so the tables above are without it.** Two changes against the crumbs, checked on HSR0042-Body-003 on a CPU:
+
+1. **Shapes change only 0.03 times as fast with `--finer`**, instead of 0.1. The refit moves every small Gaussian on its own, so they drift off the skin one by one. In a refit of two squares of 17 mm on the cheek, LPIPS from an angle beyond the photos fell from 0.244 to 0.195 and from 0.230 to 0.201. From a second angle there was no clear difference. In the first run 0.03 put the pores further out of place, but then the layer still lay at the wrong depth.
+2. **What another photo sees past is left out**: Gaussians that would float in front of the background, or 15 mm in front of the skin, in another photo. That removes 2 % of the layer, and 9 to 36 % of what is drawn outside the person, before the refit.
+
+These squares did not show the crumbs as strongly as the real run, so a real run has to tell how much is left. There is no example here for hair in front of skin.
+
 ## Limits
 
 One run, so nothing here is clear by the scoreboard's rule. The layer was developed on HSR0040-Body-004 during this run; the other three were made once, with the same settings. The photos have exactly known cameras and the same light as the splat. With ordinary photos, whose cameras are estimated, the pores of two photos may not meet. Files are three times as large.
