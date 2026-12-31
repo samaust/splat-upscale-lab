@@ -32,6 +32,21 @@ The Gaussians are too coarse. AnchorSplat shows the face with Gaussians about 5 
 
 For the body, `--finer` in `tools/refine_splat.py` cuts the Gaussians, joins the pieces in the same place, and shortens instead of cutting the sides that point away from the camera. That makes 0.5 to 0.6 million instead of 3.4 million, with practically the same scores for the one person where both were made.
 
+## Since this run: letting the photos find the depth
+
+`--finer` in `tools/sharpen_face.py` now moves the layer before the refit starts. For every place on the skin it tries depths in front of and behind the fog, and takes the one where the three photos show the same pores. Places that only one photo sees go along with their surroundings. **This has not been run on a GPU yet, so the tables above are without it.**
+
+It was checked on HSR0042-Body-003, where the scan tells the true skin. In place of AnchorSplat's fog, the start was the true surface, blurred, with waves of error added. The layer was then drawn from three angles that no photo shows, without a refit:
+
+| Error added | Typical distance from the true skin, mm | Texture ↑ | PSNR ↑ |
+| --- | ---: | ---: | ---: |
+| 3 mm, layer as before | 1.48 | 0.24 | 29.2 |
+| 3 mm, matched | **0.77** | **0.45** | **30.9** |
+| 1.5 mm, layer as before | 0.96 | 0.36 | 30.3 |
+| 1.5 mm, matched | **0.49** | **0.50** | **31.3** |
+
+Another pattern of 3 mm waves gave the same picture. What stays wrong is mostly hair, ears, the sides of the nose, the rim of the hat, and the cheeks near the ears, which only one photo sees. How large AnchorSplat's own errors are is not known, so only a real run can tell how much of this is left after the refit.
+
 ## Limits
 
 One run, so nothing here is clear by the scoreboard's rule. The layer was developed on HSR0040-Body-004 during this run; the other three were made once, with the same settings. The photos have exactly known cameras and the same light as the splat. With ordinary photos, whose cameras are estimated, the pores of two photos may not meet. Files are three times as large.

@@ -241,13 +241,114 @@ def facing(normals):
     return torch.nn.functional.normalize(turned, dim=1)
 
 
+def spread(values, weight, width):
+    """Averages over a square of `width`, in which places count by their weight; and the average weight there."""
+    total, sums = weight[None, None], (values * weight)[None, None]
+    for shape in ((width, 1), (1, width)):
+        total, sums = (torch.nn.functional.avg_pool2d(m, shape, stride=1, padding=[n // 2 for n in shape]) for m in (total, sums))
+    return (sums / total.clamp(min=1e-6))[0, 0], total[0, 0]
+
+
+def surface(there, center, radius, smooth=0.0, least=0.3):
+    """Adds the places, directions and good parts of the surface that a depth map shows, averaged over a width of `smooth`.
+
+    Good are the parts near the center that face the camera, by at least `least` from 0 to 1.
+    """
+    viewmat, K, step = (there[k] for k in ("viewmat", "K", "step"))
+    cell = there["z"][there["solid"]].mean() * step / K[0, 0] if there["solid"].any() else 1.0
+    z = spread(there["z"], there["solid"].float(), 2 * int(smooth / cell / 2) + 1)[0]
+    at = (torch.arange(len(z), device=z.device) + 0.5) * step
+    x, y = (at[None, :] - K[0, 2]) / K[0, 0] * z, (at[:, None] - K[1, 2]) / K[1, 1] * z
+    points = (torch.stack([x, y, z], dim=-1) - viewmat[:3, 3]) @ viewmat[:3, :3]
+    across, along = torch.zeros_like(points), torch.zeros_like(points)
+    across[:, 1:-1], along[1:-1] = points[:, 2:] - points[:, :-2], points[2:] - points[:-2]
+    normals = torch.nn.functional.normalize(torch.linalg.cross(along, across), dim=-1)
+    eye = -viewmat[:3, :3].T @ viewmat[:3, 3]
+    front = (normals * torch.nn.functional.normalize(eye - points, dim=-1)).sum(-1)
+    good = there["solid"] & (front > least) & ((points - center).norm(dim=-1) < radius)
+    good[[0, -1]] = good[:, [0, -1]] = False
+    return {**there, "z": z, "points": points, "normals": normals, "front": front, "good": good, "eye": eye}
+
+
+def cells(there, points):
+    """Column and row of points in the maps of another photo, and their depth there."""
+    seen = points @ there["viewmat"][:3, :3].T + there["viewmat"][:3, 3]
+    K, depth = there["K"], seen[..., 2]
+    return *((seen[..., k] / depth * K[k, k] + K[k, 2]) / there["step"] for k in (0, 1)), depth
+
+
+def look(there, points):
+    """Whether another photo sees points, and how far behind the surface there they are."""
+    n, (column, line, depth) = len(there["z"]), cells(there, points)
+    inside = (column >= 0) & (column < n) & (line >= 0) & (line < n) & (depth > 0)
+    column, line = (v.nan_to_num(0).clamp(0, n - 1).long() for v in (column, line))
+    return inside & there["good"][line, column], depth - there["z"][line, column]
+
+
+def likeness_at(shift, here, rays, others, width):
+    """How alike a small area around every cell looks in the other photos, from -1 to 1, with the surface moved by `shift`."""
+    score, total = torch.zeros_like(here["z"]), sum(weight for _, weight in others)
+    for there, weight in others:
+        column, line, _ = cells(there, here["points"] + shift * rays)
+        grid = (torch.stack([column, line], dim=-1) / len(there["z"]) * 2 - 1).nan_to_num(9, 9, -9)
+        its = torch.nn.functional.grid_sample(there["gray"][None, None], grid[None], align_corners=False)[0, 0]
+        seen = (weight > 0).float()
+        a, b = (m - spread(m, seen, width)[0] for m in (here["gray"], its))
+        ab, aa, bb = (spread(m, seen, width)[0] for m in (a * b, a * a, b * b))
+        score += weight * ab / (aa * bb + 1e-10).sqrt()
+    return score / total.clamp(min=1e-6)
+
+
+def meet(maps, center, radius):
+    """Moves the surface of every photo to the depth where the other photos show the same skin.
+
+    A fog tells only to a few millimetres where the skin is, and from another side that puts a pore beside itself. So this
+    tries depths in front of and behind the surface, and takes the one where a small area looks most alike in the photos.
+    """
+    maps = [surface(m, center, radius, 0.011, 0.1) for m in maps]
+    for width, reach, tries in ((41, 0.012, 41), (21, 0.004, 21), (11, 0.0015, 13)):
+        found = []
+        for here in maps:
+            rays = here["points"] - here["eye"]
+            rays = rays / (rays @ here["viewmat"][2, :3])[..., None]  # one unit of depth along each
+            others = []
+            for there in maps:
+                covered, behind = look(there, here["points"])
+                front = (here["normals"] * torch.nn.functional.normalize(there["eye"] - here["points"], dim=-1)).sum(-1)
+                weight = torch.where(covered & (behind.abs() < 0.015) & here["good"], front - 0.07, 0.0).clamp(min=0)
+                if there is not here and weight.any():
+                    others.append((there, weight))
+            if not others:
+                found.append(here["z"])
+                continue
+            scores = torch.stack([likeness_at(shift, here, rays, others, width)
+                                  for shift in torch.linspace(-reach, reach, tries).tolist()])
+            value, best = scores.max(dim=0)
+            before, after = (scores.gather(0, (best + d).clamp(0, tries - 1)[None])[0] for d in (-1, 1))
+            between = (0.5 * (after - before) / (2 * value - before - after).clamp(min=1e-6)).clamp(-0.5, 0.5)
+            shift = (best + between) * 2 * reach / (tries - 1) - reach
+            # A line along the way the camera moved looks the same at every depth, so the best must also stand out.
+            sure = torch.where((best > 0) & (best < tries - 1), torch.minimum(value - 0.5, value - scores.mean(dim=0)), 0.0)
+            sure = sure.clamp(min=0)
+            # Where the photos do not tell, the surface goes along with its surroundings.
+            move, trust = torch.zeros_like(shift), torch.zeros_like(shift)
+            for area in (width // 2 | 1, 2 * width + 1, 6 * width + 1):
+                near, amount = spread(shift, sure, area)
+                part = (1 - trust) * (amount / 0.05).clamp(max=1)
+                move, trust = move + part * near, trust + part
+            found.append(here["z"] + torch.where(here["good"], move, 0.0))
+        maps = [surface({**m, "z": z}, center, radius, 0.0045, 0.1) for m, z in zip(maps, found)]
+    return [surface(m, center, radius) for m in maps]
+
+
 @torch.no_grad()
 def lay_surface(splat, photos, spacing, center, radius):
     """Covers the head with a layer of small flat Gaussians, one for every `spacing` pixels of the photo that sees it best.
 
     AnchorSplat and 3DGS show skin as a fog of large faint Gaussians. Cutting those makes millions of small ones at every
-    depth, which show pores but also crumble. The new layer lies where the photos see the fog, and has their colours. The
-    fog stays behind it as a lining, and as it is where there is no clear surface, such as at the ends of hair.
+    depth, which show pores but also crumble. The new layer lies where the photos see the fog, moved to where they show the
+    same skin, and has their colours. The fog stays behind it as a lining, and as it is where there is no clear surface,
+    such as at the ends of hair.
     """
     center, step, size = torch.tensor(center, device=DEVICE), max(round(spacing), 1), photos["size"]
     quats, alpha_of = torch.nn.functional.normalize(splat["quats"], dim=1), torch.sigmoid(splat["opacities"])
@@ -260,32 +361,11 @@ def lay_surface(splat, photos, spacing, center, radius):
         solid = (alpha[..., 0] > 0.95) & (photos["alpha"][i][..., 0] > 0.95)
         small = [pool(m[None, None], step)[0, 0] for m in (image[..., 0] / alpha[..., 0].clamp(min=1e-3), solid.float())]
         color = pool((photos["color"][i] + 1 - photos["alpha"][i]).permute(2, 0, 1)[None], step)[0].permute(1, 2, 0)
-        n = len(small[0])
         # A smooth depth, for a calm surface; only of what is solid.
-        weight = (small[1] > 0.999).float()
-        blur = [pool(m[None, None], 9, stride=1, padding=4)[0, 0] for m in (small[0] * weight, weight)]
-        z = blur[0] / blur[1].clamp(min=1e-6)
-        at = (torch.arange(n, device=DEVICE) + 0.5) * step
-        x, y = (at[None, :] - K[0, 2]) / K[0, 0] * z, (at[:, None] - K[1, 2]) / K[1, 1] * z
-        points = (torch.stack([x, y, z], dim=-1) - viewmat[:3, 3]) @ viewmat[:3, :3]
-        across, along = torch.zeros_like(points), torch.zeros_like(points)
-        across[:, 1:-1], along[1:-1] = points[:, 2:] - points[:, :-2], points[2:] - points[:-2]
-        normals = torch.nn.functional.normalize(torch.linalg.cross(along, across), dim=-1)
-        eye = -viewmat[:3, :3].T @ viewmat[:3, 3]
-        front = (normals * torch.nn.functional.normalize(eye - points, dim=-1)).sum(-1)
-        good = (blur[1] > 0.999) & (front > 0.3) & ((points - center).norm(dim=-1) < radius)
-        good[[0, -1]] = good[:, [0, -1]] = False
-        maps.append({"points": points, "normals": normals, "front": front, "good": good, "z": z, "color": color, "eye": eye,
-                     "viewmat": viewmat, "K": K})
-
-    def look(there, points):
-        """The place of points in another photo's map, and how far behind the surface there they are."""
-        seen = points @ there["viewmat"][:3, :3].T + there["viewmat"][:3, 3]
-        n = len(there["z"])
-        column, line = ((seen[:, k] / seen[:, 2] * there["K"][k, k] + there["K"][k, 2]) / step for k in (0, 1))
-        inside = (column >= 0) & (column < n) & (line >= 0) & (line < n) & (seen[:, 2] > 0)
-        column, line = (v.clamp(0, n - 1).long() for v in (column, line))
-        return inside & there["good"][line, column], seen[:, 2] - there["z"][line, column]
+        z, sure = spread(small[0], (small[1] > 0.999).float(), 9)
+        maps.append({"z": z, "solid": sure > 0.999, "color": color, "gray": color.mean(-1), "viewmat": viewmat,
+                     "K": K, "step": step})
+    maps = meet(maps, center, radius)
 
     layers = []
     for i, here in enumerate(maps):

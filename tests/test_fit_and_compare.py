@@ -287,6 +287,45 @@ def test_lay_surface_puts_the_photos_on_the_fog():
     assert all(torch.equal(untouched[k], fog[k]) for k in fog)
 
 
+def ball_maps(count, error, pattern):
+    """What `count` cameras around a ball of 15 cm see: its colours, and its depth, wrong by a wave of `error`."""
+    front, n = orbit_frames.orbit(np.zeros(3), 1.7, 1, 1, 0, 0)[0], 200
+    focal = n / 2 / math.tan(math.radians(6))
+    K, maps = torch.tensor([[focal, 0, n / 2], [0, focal, n / 2], [0, 0, 1]]), []
+    for turn in (0, 40, -40)[:count]:
+        viewmat = torch.tensor(np.linalg.inv(side_views.turned(front, turn, 0, 1.7) @ np.diag([1.0, -1, -1, 1])), dtype=torch.float32)
+        at = (torch.arange(n) + 0.5 - n / 2) / focal
+        ray = torch.stack([at[None].repeat(n, 1), at[:, None].repeat(1, n), torch.ones(n, n)], dim=-1)
+        middle = viewmat[:3, 3]
+        size, along = (ray**2).sum(-1), ray @ middle
+        inside = along**2 - size * (middle @ middle - 0.15**2)
+        z = (along - inside.clamp(min=0).sqrt()) / size
+        points = (ray * z[..., None] - viewmat[:3, 3]) @ viewmat[:3, :3]
+        gray = 0.5 + 0.1 * torch.sin(points @ pattern).sum(-1)
+        wrong = z + error * torch.sin(points @ torch.tensor([40.0, 30, 50]))
+        maps.append({"z": wrong, "true": z, "solid": inside > 0, "gray": gray, "viewmat": viewmat, "K": K, "step": 1})
+    return maps
+
+
+def height_error(maps):
+    """Mean distance of the good parts of the surface from the ball."""
+    return torch.cat([(m["points"][m["good"]].norm(dim=1) - 0.15).abs() for m in maps]).mean().item()
+
+
+def test_photos_find_the_true_depth():
+    chance = torch.Generator().manual_seed(0)
+    pores = torch.randn(3, 40, generator=chance) * 700  # waves of about a centimetre, in all directions
+    center = torch.zeros(3)
+    maps = ball_maps(3, 0.004, pores)
+    before = height_error([refine_splat.surface(m, center, 0.3) for m in maps])
+    after = height_error(refine_splat.meet(maps, center, 0.3))
+    assert before > 0.0015 and after < 0.4 * before
+    # Rings look the same at every depth for cameras at one height, and a single photo tells no depth: no move.
+    rings = torch.tensor([[0.0], [0.0], [900.0]])
+    for maps in (ball_maps(3, 0.004, rings), ball_maps(1, 0.004, pores)):
+        assert height_error(refine_splat.meet(maps, center, 0.3)) < 1.1 * before
+
+
 def test_changes_can_be_limited_to_a_sphere():
     before = small_splat()
     after = {**before, "sh0": before["sh0"] + 1}
