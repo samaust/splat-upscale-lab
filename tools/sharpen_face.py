@@ -265,7 +265,7 @@ def main(argv=None):
         if args.finer:
             sizes, directions = seen_by(splat, [(v, K, photos["size"]) for v, K in zip(photos["viewmats"], photos["Ks"])])
             sizes[(splat["means"] - torch.tensor(center, device=sizes.device)).norm(dim=1) > radius] = torch.inf
-            start = cut_finer(splat, args.finer * sizes, directions)
+            start = cut_finer(splat, args.finer * sizes, directions, depth=4)
             print(f"Cut {len(splat['means']):,} Gaussians into {len(start['means']):,}")
         result = refine(start, pairs, args.steps, 1.0, perceptual, args.perceptual_weight, photos=photos,
                         correct_cameras=args.correct_cameras, shape_rate=rate, seed=args.seed)

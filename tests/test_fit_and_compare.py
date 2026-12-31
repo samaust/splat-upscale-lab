@@ -252,7 +252,7 @@ def test_only_a_finer_splat_can_show_fine_texture(tmp_path):
         return (image - (photos["color"][1] + 1 - photos["alpha"][1])).abs().mean().item()
 
     sizes, directions = refine_splat.seen_by(start, views)
-    finer = refine_splat.cut_finer(start, 2 * sizes, directions)
+    finer = refine_splat.cut_finer(start, 1.5 * sizes, directions)
     results = [error(refine_splat.refine(s, [refine_splat.load_pair(tmp_path, size=24)], steps=200, photos=photos, photo_share=1))
                for s in (start, finer)]
     assert results[1] < 0.6 * results[0], results

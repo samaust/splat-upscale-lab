@@ -165,11 +165,20 @@ def seen_by(splat, views):
     return sizes, torch.nn.functional.normalize(directions, dim=1)
 
 
-def thin_out(splat, cells):
-    """Joins the Gaussians that share a cube of space, `cells` wide. Returns the splat and which Gaussians stand for the rest."""
+def thin_out(splat, cells, depths, directions):
+    """Joins the Gaussians that share a box of space, `cells` wide and `depths` deep as seen from `directions`.
+
+    Returns the splat and which Gaussians stand for the rest.
+    """
     order = torch.argsort(splat["opacities"], descending=True)
-    splat = {k: v[order] for k, v in splat.items()}
-    places = torch.cat([torch.floor(splat["means"] / cells[order, None]), cells[order, None].log().mul(4).round()], dim=1)
+    splat, cells, depths = {k: v[order] for k, v in splat.items()}, cells[order], depths[order]
+    ways = (2 * directions[order]).round()  # one of a few directions, so that neighbours use the same boxes
+    ahead = torch.nn.functional.normalize(ways, dim=1)
+    least = torch.nn.functional.one_hot(ahead.abs().argmin(dim=1), 3).to(ahead.dtype)
+    right = torch.nn.functional.normalize(torch.linalg.cross(ahead, least), dim=1)
+    down = torch.linalg.cross(ahead, right)
+    at = [torch.floor((splat["means"] * axis).sum(1) / size) for axis, size in ((right, cells), (down, cells), (ahead, depths))]
+    places = torch.cat([ways, torch.stack([*at, cells.log().mul(4).round()], dim=1)], dim=1)
     _, place = torch.unique(places.long(), dim=0, return_inverse=True)
     count = int(place.max()) + 1
     first = torch.full((count,), len(place), device=place.device).scatter_reduce(
@@ -177,8 +186,8 @@ def thin_out(splat, cells):
     alpha = torch.sigmoid(splat["opacities"])
     together = torch.zeros(count, device=alpha.device).index_add(0, place, alpha)
     joined = {k: v[first] for k, v in splat.items()}
-    for k in ("sh0", "shN"):  # the average colour, and together as opaque as one behind the other
-        share = (alpha / together[place])[:, None, None]
+    for k in ("means", "sh0", "shN"):  # the average place and colour, and together as opaque as one behind the other
+        share = (alpha / together[place]).reshape(-1, *[1] * (splat[k].dim() - 1))
         joined[k] = torch.zeros_like(joined[k]).index_add(0, place, splat[k] * share)
     see_through = torch.zeros(count, device=alpha.device).index_add(0, place, torch.log1p(-alpha.clamp(max=0.999)))
     joined["opacities"] = torch.logit(-torch.expm1(see_through), eps=1e-3)
@@ -186,14 +195,15 @@ def thin_out(splat, cells):
 
 
 @torch.no_grad()
-def cut_finer(splat, limits, directions, most=3_000_000):
+def cut_finer(splat, limits, directions, most=3_000_000, depth=0.0):
     """Cuts Gaussians in two along their longest side until none is wider than its limit, as seen from `directions`.
 
     A refit can only show detail as fine as the Gaussians it starts with: 3DGS adds more where the pictures disagree a lot,
     which pores and cloth do not. A copy of each Gaussian that is cut stays just behind the pieces: without this lining,
     the background shines through the gaps in new views. Three things keep the number small: sides that point away from the
     viewer are made shorter instead of cut, pieces in the same place are joined, because the Gaussians of a splat overlap
-    many times, and faint Gaussians stay whole. Never adds more than `most`.
+    many times, and faint Gaussians stay whole. Never adds more than `most`. A larger `depth`, counted in limits, also joins
+    pieces that lie behind each other.
     """
     splat = {k: v.detach().clone() for k, v in splat.items()}
     limits = torch.where(torch.sigmoid(splat["opacities"]) < 0.05, torch.inf, limits)
@@ -229,7 +239,8 @@ def cut_finer(splat, limits, directions, most=3_000_000):
         twins["means"] -= step
         cut = {k: torch.cat([v, twins[k]]) for k, v in cut.items()}
         limits, directions = (torch.cat([v, v[halve]]) for v in (limits, directions))
-        cut, kept = thin_out(cut, 1.3 * cut["scales"].exp().max(dim=1).values)
+        cells = 1.3 * cut["scales"].exp().max(dim=1).values
+        cut, kept = thin_out(cut, cells, torch.maximum(cells, depth * limits), directions)
         limits, directions = limits[kept], directions[kept]
 
 
