@@ -152,7 +152,7 @@ for seed in ${RUNS:-1 2}; do  # every character once before any of them twice, s
     fi
     if part combined; then
       sharpen photos3_body --use 0 1 2 --body "$out/seedvr2.ply"
-      sharpen photos3_body_finer --use 0 1 2 --body "$out/seedvr2_finer.ply" --finer "$finer_head"
+      sharpen photos3_body_finer --use 0 1 2 --body "$out/seedvr2_finer.ply" --finer "$finer_head" --steps 2400
       START=seedvr2 sharpen seedvr2_photos3 --use 0 1 2
     fi
     if part qwen; then
