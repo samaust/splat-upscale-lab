@@ -11,6 +11,7 @@
 #   photos3, photos3_edgar                      from anchorsplat and three
 #   photos3_body                                the same with the body of seedvr2 around the head
 #   seedvr2_photos3                             the same from seedvr2 alone, without anchorsplat
+#   seedvr2_finer, photos3_body_finer           seedvr2 and photos3_body with smaller Gaussians, for pores and cloth
 #   drawn_large, srgs, splatsure                from the 120 small photos, without the splat
 #   ceiling                                     fitted to the same 120 photos at full size
 #
@@ -21,6 +22,8 @@
 #                      `splat`, `photo` and `originals` can run side by side; `qwen` needs 41 GB of GPU memory for itself
 #   ONLY="..."         make only these splats, such as "low anchorsplat photos3"; what they are made from must be there too
 #   SIZE=1024          pixels of the true pictures and of everything that is upscaled. The start has a quarter of that
+#   FINER=4            how many pixels a Gaussian of the body may be wide in the "finer" splats
+#   FINER_HEAD=3       how many pixels of the photos each small Gaussian on the head stands for
 #   RESULTS=FOLDER     instead of outputs/scoreboard
 #   RENDER_THREADS=N   limits Blender's CPU threads
 # Characters named HSR... are scans of real people, see data/scans and experiments/real_scans.sh.
@@ -31,6 +34,7 @@ characters=("$@")
 [ $# -gt 0 ] || characters=(Male_Adult_13 Female_Adult_01 Male_Adult_12 Female_Adult_15)
 parts=" ${PARTS:-prepare start splat photo combined qwen originals score} "
 results="$(realpath -m "${RESULTS:-$root/outputs/scoreboard}")"
+finer="${FINER:-4}"; finer_head="${FINER_HEAD:-3}"
 size="${SIZE:-1024}"; small=$((size / 4)); suffix=""; [ "$size" = 1024 ] || suffix="-$size"
 export PATH="$root/work/tools-venv/bin:$PATH"
 cd "$root"
@@ -91,10 +95,10 @@ enlarge() {  # the small photos, for srgs and splatsure
   fi
 }
 
-seedvr2() {  # OUTPUT.ply
-  local film="$out/work/film"
+seedvr2() {  # OUTPUT.ply [options for the refit]
+  local film="$out/work/film" output="$1"; shift
   [ -d "$film-large" ] || SEED="$seed" methods/video_upscale/upscale.sh "$film" "$film-large" "$size" || return 1
-  python tools/refine_splat.py "$out/low.ply" "$1" "$film=$film-large" --seed "$seed"
+  python tools/refine_splat.py "$out/low.ply" "$output" "$film=$film-large" --seed "$seed" "$@"
 }
 
 sharpen() {  # NAME [options]   START is the splat to begin with
@@ -106,7 +110,7 @@ sharpen() {  # NAME [options]   START is the splat to begin with
 score() {
   local splats=() name
   for name in low low_filled anchorsplat seedvr2 photo1 photo1_edgar photo1_qwen photo1_qwen_edgar photos3 photos3_edgar \
-    photos3_body seedvr2_photos3 drawn_large srgs splatsure ceiling; do
+    photos3_body seedvr2_photos3 seedvr2_finer photos3_body_finer drawn_large srgs splatsure ceiling; do
     [ ! -f "$out/$name.ply" ] || splats+=("$name=$out/$name.ply")
   done
   [ "${#splats[@]}" -gt 0 ] || return 0
@@ -136,7 +140,10 @@ for seed in ${RUNS:-1 2}; do  # every character once before any of them twice, s
       [ -f "$out/work/film/transforms_frames.json" ] || python tools/orbit_frames.py "$out/low.ply" "$out/work/film" --size "$small" ||
         failed+=("$character/run_$seed/film")
     fi
-    if part splat; then make seedvr2 seedvr2 OUT; fi
+    if part splat; then
+      make seedvr2 seedvr2 OUT
+      make seedvr2_finer seedvr2 OUT --finer "$finer"
+    fi
     if part photo; then
       sharpen photo1 --use 0 --side-views real
       sharpen photo1_edgar --use 0 --model edgar
@@ -145,6 +152,7 @@ for seed in ${RUNS:-1 2}; do  # every character once before any of them twice, s
     fi
     if part combined; then
       sharpen photos3_body --use 0 1 2 --body "$out/seedvr2.ply"
+      sharpen photos3_body_finer --use 0 1 2 --body "$out/seedvr2_finer.ply" --finer "$finer_head" --steps 2400
       START=seedvr2 sharpen seedvr2_photos3 --use 0 1 2
     fi
     if part qwen; then

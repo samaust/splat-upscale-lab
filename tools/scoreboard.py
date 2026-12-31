@@ -27,6 +27,8 @@ METHODS = {
     "photos3_edgar": ("3 photos + EDGAR", "3 photos", True, ["anchorsplat"]),
     "photos3_body": ("3 photos, body from SeedVR2", "3 photos", True, ["anchorsplat", "seedvr2"]),
     "seedvr2_photos3": ("3 photos, all from SeedVR2", "3 photos", True, ["seedvr2"]),
+    "seedvr2_finer": ("SeedVR2, finer", "splat", True, ["low"]),
+    "photos3_body_finer": ("3 photos, body from SeedVR2, finer", "3 photos", True, ["anchorsplat", "seedvr2_finer"]),
     "drawn_large": ("Drawn large while fitting", "original photos", False, []),
     "srgs": ("SRGS", "original photos", True, []),
     "splatsure": ("SplatSuRe", "original photos", True, ["swinir"]),  # the enlarged photos
@@ -44,10 +46,12 @@ MEASURES = {
     "likeness": ("Likeness", None, True, 3),
     "face_lpips": ("Face LPIPS", ("face", "lpips"), False, 3),
     "body_lpips": ("Body LPIPS", ("test", "lpips"), False, 3),
+    "face_texture": ("Face texture", ("face", "texture"), True, 3),
+    "body_texture": ("Body texture", ("test", "texture"), True, 3),
     "face_psnr": ("Face PSNR", ("face", "psnr"), True, 2),
     "body_psnr": ("Body PSNR", ("test", "psnr"), True, 2),
 }
-DECIDING = ["likeness", "face_lpips", "body_lpips"]  # PSNR is left out: it rewards blur
+DECIDING = ["likeness", "face_lpips", "body_lpips"]  # PSNR is left out: it rewards blur. Texture came later
 
 
 def read(root):

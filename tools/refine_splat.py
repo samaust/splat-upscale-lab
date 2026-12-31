@@ -10,13 +10,14 @@ drifting. --photos adds real close-ups with known or roughly known cameras.
 """
 import argparse
 import json
+import math
 from pathlib import Path
 
 import numpy as np
 import torch
 from fit_splat import Trainer, image_loss, scene_scale
 from PIL import Image
-from splats import DEVICE, load_ply, load_views, save_ply
+from splats import DEVICE, load_ply, load_views, rasterize, save_ply
 
 
 def load_pair(orbit, enlarged=None, size=1024):
@@ -144,6 +145,174 @@ def disturb(viewmats, degrees, centimetres, seed=0):
         return torch.stack([moved(i) for i in range(len(viewmats))])
 
 
+def seen_by(splat, views):
+    """For each Gaussian: how large one pixel is there in the sharpest of the (viewmat, K, size) that see it (infinite if
+    none does), and the direction in which those views look at it."""
+    sizes = torch.full((len(splat["means"]),), torch.inf, device=DEVICE)
+    directions = torch.zeros_like(splat["means"])
+    quats = torch.nn.functional.normalize(splat["quats"], dim=1)
+    for viewmat, K, size in views:
+        # How much a Gaussian adds to a picture is the slope of the picture's sum with respect to its colour.
+        colors = torch.zeros(len(sizes), 3, device=DEVICE, requires_grad=True)
+        image, _, _ = rasterize(splat["means"], quats, splat["scales"].exp(), torch.sigmoid(splat["opacities"]), colors,
+                                viewmat, K, size, size, torch.zeros(3, device=DEVICE))
+        image[..., 0].sum().backward()
+        seen = colors.grad[:, 0] > 0.5
+        depth = splat["means"] @ viewmat[2, :3] + viewmat[2, 3]
+        sizes = torch.where(seen, torch.minimum(sizes, depth / K[0, 0]), sizes)
+        eye = -viewmat[:3, :3].T @ viewmat[:3, 3]
+        directions += seen[:, None] * torch.nn.functional.normalize(splat["means"] - eye, dim=1)
+    return sizes, torch.nn.functional.normalize(directions, dim=1)
+
+
+def thin_out(splat, cells):
+    """Joins the Gaussians that share a cube of space, `cells` wide. Returns the splat and which Gaussians stand for the rest."""
+    order = torch.argsort(splat["opacities"], descending=True)
+    splat, cells = {k: v[order] for k, v in splat.items()}, cells[order]
+    places = torch.cat([torch.floor(splat["means"] / cells[:, None]), cells.log().mul(4).round()[:, None]], dim=1)
+    _, place = torch.unique(places.long(), dim=0, return_inverse=True)
+    count = int(place.max()) + 1
+    first = torch.full((count,), len(place), device=place.device).scatter_reduce(
+        0, place, torch.arange(len(place), device=place.device), "amin")
+    alpha = torch.sigmoid(splat["opacities"])
+    together = torch.zeros(count, device=alpha.device).index_add(0, place, alpha)
+    joined = {k: v[first] for k, v in splat.items()}
+    for k in ("means", "sh0", "shN"):  # the average place and colour, and together as opaque as one behind the other
+        share = (alpha / together[place]).reshape(-1, *[1] * (splat[k].dim() - 1))
+        joined[k] = torch.zeros_like(joined[k]).index_add(0, place, splat[k] * share)
+    see_through = torch.zeros(count, device=alpha.device).index_add(0, place, torch.log1p(-alpha.clamp(max=0.999)))
+    joined["opacities"] = torch.logit(-torch.expm1(see_through), eps=1e-3)
+    return joined, order[first]
+
+
+@torch.no_grad()
+def cut_finer(splat, limits, directions, most=3_000_000):
+    """Cuts Gaussians in two along their longest side until none is wider than its limit, as seen from `directions`.
+
+    A refit can only show detail as fine as the Gaussians it starts with: 3DGS adds more where the pictures disagree a lot,
+    which pores and cloth do not. A copy of each Gaussian that is cut stays just behind the pieces: without this lining,
+    the background shines through the gaps in new views. Three things keep the number small: sides that point away from the
+    viewer are made shorter instead of cut, pieces in the same place are joined, because the Gaussians of a splat overlap
+    many times, and faint Gaussians stay whole. Never adds more than `most`.
+    """
+    splat = {k: v.detach().clone() for k, v in splat.items()}
+    limits = torch.where(torch.sigmoid(splat["opacities"]) < 0.05, torch.inf, limits)
+    width = splat["scales"].exp().max(dim=1).values
+    wide = width > limits
+    lining = {k: v[wide].clone() for k, v in splat.items()}
+    lining["means"] += directions[wide] * width[wide, None]
+    whole = {k: v[~wide] for k, v in splat.items()}
+    cut, limits, directions = {k: v[wide] for k, v in splat.items()}, limits[wide], directions[wide]
+    while True:
+        width, side = cut["scales"].exp().max(dim=1)
+        wide = width > limits
+        count = int(wide.sum())
+        w, x, y, z = torch.nn.functional.normalize(cut["quats"], dim=1).unbind(1)
+        axes = torch.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                            2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                            2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], dim=1).reshape(-1, 3, 3)
+        rows = torch.arange(len(width), device=width.device)
+        axis = axes[rows, :, side]
+        deep = wide & ((axis * directions).sum(1).abs() > 0.7)
+        halve = wide & ~deep
+        too_many = len(width) + int(halve.sum()) + len(lining["means"]) > most
+        if too_many:
+            print(f"Stopped cutting at {len(width):,} pieces: {count:,} are still too wide")
+        if too_many or not count:
+            return {k: torch.cat([whole[k], cut[k], lining[k]]) for k in splat}
+        cut["scales"][rows[wide], side[wide]] += math.log(0.6)
+        # Two pieces of 0.6 times the width, 1.4 times the width apart and a little fainter, look about like the whole.
+        cut["opacities"][halve] = torch.logit(0.85 * torch.sigmoid(cut["opacities"][halve]), eps=1e-4)
+        step = axis[halve] * 0.7 * width[halve, None]
+        twins = {k: v[halve].clone() for k, v in cut.items()}
+        cut["means"][halve] += step
+        twins["means"] -= step
+        cut = {k: torch.cat([v, twins[k]]) for k, v in cut.items()}
+        limits, directions = (torch.cat([v, v[halve]]) for v in (limits, directions))
+        cut, kept = thin_out(cut, 1.3 * cut["scales"].exp().max(dim=1).values)
+        limits, directions = limits[kept], directions[kept]
+
+
+def facing(normals):
+    """Quaternions that turn the third axis of a Gaussian towards `normals`."""
+    w = 1 + normals[:, 2]
+    turned = torch.stack([w, -normals[:, 1], normals[:, 0], torch.zeros_like(w)], dim=1)
+    turned[w < 1e-4] = torch.tensor([0.0, 1, 0, 0], device=normals.device)  # straight down
+    return torch.nn.functional.normalize(turned, dim=1)
+
+
+@torch.no_grad()
+def lay_surface(splat, photos, spacing, center, radius):
+    """Covers the head with a layer of small flat Gaussians, one for every `spacing` pixels of the photo that sees it best.
+
+    AnchorSplat and 3DGS show skin as a fog of large faint Gaussians. Cutting those makes millions of small ones at every
+    depth, which show pores but also crumble. The new layer lies where the photos see the fog, and has their colours. The
+    fog stays behind it as a lining, and as it is where there is no clear surface, such as at the ends of hair.
+    """
+    center, step, size = torch.tensor(center, device=DEVICE), max(round(spacing), 1), photos["size"]
+    quats, alpha_of = torch.nn.functional.normalize(splat["quats"], dim=1), torch.sigmoid(splat["opacities"])
+    pool = torch.nn.functional.avg_pool2d
+    maps = []
+    for i, (viewmat, K) in enumerate(zip(photos["viewmats"], photos["Ks"])):
+        depth = splat["means"] @ viewmat[2, :3] + viewmat[2, 3]
+        image, alpha, _ = rasterize(splat["means"], quats, splat["scales"].exp(), alpha_of, depth[:, None].repeat(1, 3),
+                                    viewmat, K, size, size, torch.zeros(3, device=DEVICE))
+        solid = (alpha[..., 0] > 0.95) & (photos["alpha"][i][..., 0] > 0.95)
+        small = [pool(m[None, None], step)[0, 0] for m in (image[..., 0] / alpha[..., 0].clamp(min=1e-3), solid.float())]
+        color = pool((photos["color"][i] + 1 - photos["alpha"][i]).permute(2, 0, 1)[None], step)[0].permute(1, 2, 0)
+        n = len(small[0])
+        # A smooth depth, for a calm surface; only of what is solid.
+        weight = (small[1] > 0.999).float()
+        blur = [pool(m[None, None], 9, stride=1, padding=4)[0, 0] for m in (small[0] * weight, weight)]
+        z = blur[0] / blur[1].clamp(min=1e-6)
+        at = (torch.arange(n, device=DEVICE) + 0.5) * step
+        x, y = (at[None, :] - K[0, 2]) / K[0, 0] * z, (at[:, None] - K[1, 2]) / K[1, 1] * z
+        points = (torch.stack([x, y, z], dim=-1) - viewmat[:3, 3]) @ viewmat[:3, :3]
+        across, along = torch.zeros_like(points), torch.zeros_like(points)
+        across[:, 1:-1], along[1:-1] = points[:, 2:] - points[:, :-2], points[2:] - points[:-2]
+        normals = torch.nn.functional.normalize(torch.linalg.cross(along, across), dim=-1)
+        eye = -viewmat[:3, :3].T @ viewmat[:3, 3]
+        front = (normals * torch.nn.functional.normalize(eye - points, dim=-1)).sum(-1)
+        good = (blur[1] > 0.999) & (front > 0.3) & ((points - center).norm(dim=-1) < radius)
+        good[[0, -1]] = good[:, [0, -1]] = False
+        maps.append({"points": points, "normals": normals, "front": front, "good": good, "z": z, "color": color, "eye": eye,
+                     "viewmat": viewmat, "K": K})
+
+    def look(there, points):
+        """The place of points in another photo's map, and how far behind the surface there they are."""
+        seen = points @ there["viewmat"][:3, :3].T + there["viewmat"][:3, 3]
+        n = len(there["z"])
+        column, line = ((seen[:, k] / seen[:, 2] * there["K"][k, k] + there["K"][k, 2]) / step for k in (0, 1))
+        inside = (column >= 0) & (column < n) & (line >= 0) & (line < n) & (seen[:, 2] > 0)
+        column, line = (v.clamp(0, n - 1).long() for v in (column, line))
+        return inside & there["good"][line, column], seen[:, 2] - there["z"][line, column]
+
+    layers = []
+    for i, here in enumerate(maps):
+        points, normals, front = (here[k][here["good"]] for k in ("points", "normals", "front"))
+        keep = torch.ones(len(points), dtype=torch.bool, device=DEVICE)
+        for j, there in enumerate(maps):
+            if j != i:
+                covered, behind = look(there, points)
+                its_front = (normals * torch.nn.functional.normalize(there["eye"] - points, dim=1)).sum(1)
+                keep &= ~(covered & (behind.abs() < 0.01) & (its_front > front + (0.03 if j > i else -0.03)))
+        points, normals = points[keep], normals[keep]
+        width = (0.6 * step * here["z"][here["good"]][keep] / here["K"][0, 0]).log()
+        layers.append({"means": points, "scales": torch.stack([width, width, width - 1], dim=1), "quats": facing(normals),
+                       "opacities": torch.full_like(width, 2.2), "sh0": (here["color"][here["good"]][keep][:, None] - 0.5) / 0.28209479,
+                       "shN": torch.zeros(len(points), *splat["shN"].shape[1:], device=DEVICE)})
+    # The fog that these photos see just in front of the layer or in it goes behind it.
+    splat, thick = {k: v.clone() for k, v in splat.items()}, splat["scales"].exp().max(dim=1).values
+    move = torch.zeros_like(splat["means"])
+    for there in maps:
+        covered, behind = look(there, splat["means"])
+        push = torch.where(covered & (behind.abs() < 0.03), (1.5 * thick - behind).clamp(min=0), 0.0)
+        ahead = torch.nn.functional.normalize(splat["means"] - there["eye"], dim=1)
+        move = torch.where((push > move.norm(dim=1))[:, None], push[:, None] * ahead, move)
+    splat["means"] += move
+    return {k: torch.cat([splat[k], *(layer[k] for layer in layers)]) for k in splat}
+
+
 def keep_changes_near(before, after, center, radius):
     """The refitted splat inside a sphere and the original one outside it."""
     center = torch.tensor(center, device=DEVICE)
@@ -178,6 +347,8 @@ def main():
                         help="below 1, change mostly colours; for one or two photos, which say little about shape")
     parser.add_argument("--camera-error", type=float, nargs=2, metavar=("DEGREES", "CM"),
                         help="move the photos' cameras on purpose, to test how much that hurts")
+    parser.add_argument("--finer", type=float, metavar="PIXELS",
+                        help="first cut the Gaussians until none is wider than this in any picture; brings out fine texture")
     parser.add_argument("--seed", type=int, default=0, help="another number takes the frames in another order")
     args = parser.parse_args()
     pairs = []
@@ -188,8 +359,14 @@ def main():
     if photos and args.camera_error:
         photos["viewmats"] = disturb(photos["viewmats"], *args.camera_error)
     perceptual = perceptual_loss() if args.perceptual_weight else None
-    before = load_ply(args.input)
-    splat = refine(before, pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight,
+    before = start = load_ply(args.input)
+    if args.finer:
+        views = [(v, p["high_K"], p["high_size"]) for p in pairs if p["high"] is not None for v in p["viewmats"]]
+        views += [(v, K, photos["size"]) for v, K in zip(photos["viewmats"], photos["Ks"])] if photos else []
+        sizes, directions = seen_by(before, views)
+        start = cut_finer(before, args.finer * sizes, directions)
+        print(f"Cut {len(before['means']):,} Gaussians into {len(start['means']):,}")
+    splat = refine(start, pairs, args.steps, args.original_weight, perceptual, args.perceptual_weight,
                    photos=photos, correct_cameras=args.correct_cameras, shape_rate=args.shape_rate,
                    seed=args.seed)
     if args.only_near:

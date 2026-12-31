@@ -4,6 +4,9 @@
 
 Scores cover the area around the subject only, on white: empty background would flatter every splat.
 With "--middle 0.6" they cover only a circle in the middle of each picture, for example the head and not the clothes.
+
+TEXTURE says how much of the fine detail (a few pixels wide, such as pores and cloth) is there and in the right place:
+1 for all of it, 0 for a smooth surface or invented detail. Outlines do not count.
 """
 import argparse
 import json
@@ -26,6 +29,24 @@ def middle_circle(size, fraction):
     """True inside a circle around the middle of the picture. 1.0 touches the picture's edges."""
     at = (torch.arange(size, device=DEVICE) + 0.5) / size * 2 - 1
     return (at[None] ** 2 + at[:, None] ** 2 <= fraction ** 2)[..., None]
+
+
+def texture(image, truth, inside, sigma=3.0):
+    """Correlation of the fine detail of two (H, W, 3) pictures where `inside` (H, W, 1) holds, away from its edges."""
+    reach = int(3 * sigma)
+    kernel = torch.exp(-(torch.arange(-reach, reach + 1, dtype=image.dtype, device=image.device) ** 2) / (2 * sigma**2))
+    kernel = kernel / kernel.sum()
+
+    def blur(t):
+        t = torch.nn.functional.conv2d(t, kernel[None, None, :, None], padding=(reach, 0))
+        return torch.nn.functional.conv2d(t, kernel[None, None, None, :], padding=(0, reach))
+
+    where = blur(inside[None, ..., 0][None].to(image.dtype))[0, 0] > 0.999
+    a, b = ((t - blur(t))[0, 0][where] for t in (p.mean(-1)[None, None] for p in (image, truth)))
+    if len(a) < 2:
+        return 0.0
+    a, b = a - a.mean(), b - b.mean()
+    return ((a * b).mean() / ((a * a).mean() * (b * b).mean()).sqrt().clamp(min=1e-8)).item()
 
 
 def lpips_metric():
@@ -81,6 +102,12 @@ def compare(data, out_dir, splats, sets=("test", "face"), perceptual=None, pictu
                 scores = results.setdefault(label_text, {}).setdefault(name, {})
                 scores.setdefault("psnr", []).append(-10 * torch.log10(error).item())
                 scores.setdefault("ssim", []).append(ssim(a, b).item())
+                inside = views["alpha"][i] > 0.99
+                if middle:
+                    inside = inside & middle_circle(views["size"], middle)
+                if "known" in views:
+                    inside = inside & views["known"][i]
+                scores.setdefault("texture", []).append(texture(image, truth, inside))
                 if perceptual:
                     scores.setdefault("lpips", []).append(perceptual(a, b))
                 tiles.append((label_text, image))

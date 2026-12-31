@@ -180,6 +180,113 @@ def test_refine_moves_towards_the_enlarged_frames(tmp_path):
         refine_splat.load_pair(tmp_path / "small", tmp_path)
 
 
+def test_cut_finer_looks_the_same_with_smaller_dots(capsys):
+    splat = small_splat()
+    splat["scales"][:] = torch.tensor([0.12, 0.02, 0.06]).log()
+    splat["quats"] = torch.tensor([[math.cos(0.3), 0, math.sin(0.3), 0]] * 8)  # turned in the picture
+    camera = torch.tensor(np.linalg.inv(orbit_frames.orbit(np.zeros(3), 2.5, 1, 1, 0, 0)[0] @ np.diag([1.0, -1, -1, 1])),
+                          dtype=torch.float32)
+    K = torch.tensor([[60.0, 0, 16], [0, 60, 16], [0, 0, 1]])
+    half = torch.tensor([[30.0, 0, 8], [0, 30, 8], [0, 0, 1]])
+    away = torch.tensor(np.diag([1.0, -1, -1, 1]), dtype=torch.float32) @ camera  # looks the other way
+    sizes, directions = refine_splat.seen_by(splat, [(camera, K, 32), (camera, half, 16)])
+    assert torch.allclose(sizes, (splat["means"][:, 1] + 2.5) / 60)  # the sharper of the two pictures counts
+    assert (directions[:, 1] > 0.9).all()
+    assert refine_splat.seen_by(splat, [(away, K, 32)])[0].isinf().all()
+    limits = torch.full((8,), 0.05)
+    limits[0] = torch.inf  # not seen: stays whole and needs no lining
+    finer = refine_splat.cut_finer(splat, limits, directions)
+    widths = finer["scales"].exp().max(dim=1).values
+    assert (widths > 0.05).sum() == 1 + 7 and len(widths) > 7 * 4
+    assert torch.equal(finer["means"][0], splat["means"][0])
+    assert torch.allclose(finer["means"][-7:], splat["means"][1:] + 0.12 * directions[1:])
+    # A side that points away from the viewer gets shorter, without more pieces, and faint dots stay as they are.
+    deep = {**splat, "scales": torch.tensor([[0.02, 0.12, 0.02]] * 8).log(), "quats": torch.tensor([[1.0, 0, 0, 0]] * 8),
+            "opacities": torch.tensor([-4.0] + [4.0] * 7)}
+    shorter = refine_splat.cut_finer(deep, torch.full((8,), 0.05), torch.tensor([[0.0, 1, 0]] * 8))
+    assert len(shorter["means"]) == 8 + 7 and (shorter["scales"].exp().max(dim=1).values > 0.05).sum() == 1 + 7
+    with torch.no_grad():
+        images = [splats.render(s, camera, K, 32, torch.ones(3))[0] for s in (splat, finer)]
+        nothing = (images[0] - 1).abs().mean()
+    assert (images[0] - images[1]).abs().mean() < 0.45 * nothing
+    assert len(refine_splat.cut_finer(splat, limits, directions, most=40)["means"]) <= 40
+    assert "Stopped" in capsys.readouterr().out
+
+
+def test_texture_counts_fine_detail_in_the_right_place():
+    x = torch.arange(64.0)
+    fine = (0.5 + 0.2 * torch.sin(1.5 * x)[:, None] * torch.sin(1.5 * x)).expand(3, 64, 64).permute(1, 2, 0)
+    inside = torch.zeros(64, 64, 1, dtype=torch.bool)
+    inside[10:-10, 10:-10] = True
+    score = lambda image: compare_splats.texture(image, fine, inside)  # noqa: E731
+    smooth = torch.full_like(fine, 0.5)
+    smooth[:32] = 0.4
+    assert score(fine) == pytest.approx(1, abs=1e-3)
+    assert score(0.5 * fine) == pytest.approx(1, abs=1e-3)  # the same detail in a darker picture
+    assert abs(score(smooth)) < 0.1 and abs(score(fine.roll(1, 0))) < 0.2 and score(1 - fine) < -0.9
+    outside = torch.where(inside, fine, torch.rand(64, 64, 3, generator=torch.Generator().manual_seed(0)))
+    assert score(outside) > 0.95
+
+
+def test_only_a_finer_splat_can_show_fine_texture(tmp_path):
+    """One wide flat dot per hand's breadth cannot turn into a fine pattern, however long it is refitted."""
+    grid = torch.linspace(-0.3, 0.3, 7)
+    x, z = (t.flatten() for t in torch.meshgrid(grid, grid, indexing="ij"))
+    signs = 1 - 2 * ((torch.arange(49) % 2).float())
+    truth = {"means": torch.stack([x, 0 * x, z], 1), "scales": torch.full((49, 3), math.log(0.04)),
+             "quats": torch.tensor([[1.0, 0, 0, 0]] * 49), "opacities": torch.full((49,), 4.0),
+             "sh0": 0.3 * signs[:, None, None].repeat(1, 1, 3), "shN": torch.zeros(49, 15, 3)}
+    coarse = torch.linspace(-0.2, 0.2, 2)
+    x, z = (t.flatten() for t in torch.meshgrid(coarse, coarse, indexing="ij"))
+    start = {"means": torch.stack([x, 0 * x, z], 1), "scales": torch.tensor([[0.2, 0.02, 0.2]] * 4).log(),
+             **{k: truth[k][:4] for k in ("quats", "opacities", "shN")}, "sh0": torch.zeros(4, 1, 3)}
+    front = [side_views.turned(orbit_frames.orbit(np.zeros(3), 2.5, 1, 1, 0, 0)[0], a, 0, 2.5) for a in (-15, 0)]
+    orbit_frames.film(truth, tmp_path, front, math.radians(16), 24)
+    (tmp_path / "transforms_closeup.json").write_text((tmp_path / "transforms_frames.json").read_text())
+    photos = refine_splat.load_photos(tmp_path / "closeup")
+    views = [(v, K, 24) for v, K in zip(photos["viewmats"], photos["Ks"])]
+
+    def error(splat):
+        with torch.no_grad():
+            image = splats.render(splat, photos["viewmats"][1], photos["K"], 24, torch.ones(3))[0]
+        return (image - (photos["color"][1] + 1 - photos["alpha"][1])).abs().mean().item()
+
+    sizes, directions = refine_splat.seen_by(start, views)
+    finer = refine_splat.cut_finer(start, sizes, directions)
+    results = [error(refine_splat.refine(s, [refine_splat.load_pair(tmp_path, size=24)], steps=200, photos=photos, photo_share=1))
+               for s in (start, finer)]
+    assert results[1] < 0.6 * results[0], results
+
+
+def test_lay_surface_puts_the_photos_on_the_fog():
+    """A ball of large faint dots, and three photos that show a pattern far finer than those."""
+    chance = torch.Generator().manual_seed(1)
+    away = torch.nn.functional.normalize(torch.randn(600, 3, generator=chance), dim=1)
+    fog = {"means": away * (0.15 + 0.004 * torch.randn(600, 1, generator=chance)), "scales": torch.full((600, 3), math.log(0.025)),
+           "quats": torch.tensor([[1.0, 0, 0, 0]] * 600), "opacities": torch.full((600,), -0.5), "sh0": torch.zeros(600, 1, 3),
+           "shN": torch.zeros(600, 15, 3)}
+    front, size = orbit_frames.orbit(np.zeros(3), 1.7, 1, 1, 0, 0)[0], 64
+    K = torch.tensor([[size / 2 / math.tan(math.radians(6)), 0, size / 2], [0, size / 2 / math.tan(math.radians(6)), size / 2], [0, 0, 1]])
+    viewmats = torch.stack([torch.tensor(np.linalg.inv(side_views.turned(front, a, 0, 1.7) @ np.diag([1.0, -1, -1, 1])),
+                                         dtype=torch.float32) for a in (0, 45, -45)])
+    with torch.no_grad():
+        solid = torch.stack([(splats.render(fog, v, K, size, torch.zeros(3))[1] > 0.5).float() for v in viewmats])
+    stripes = (0.5 + 0.4 * torch.sign(torch.sin(torch.arange(size) * 1.2)))[:, None, None].repeat(1, size, 3)
+    photos = {"viewmats": viewmats, "Ks": K[None].repeat(3, 1, 1), "size": size, "alpha": solid, "color": stripes * solid}
+    result = refine_splat.lay_surface(fog, photos, 1, (0.0, 0.0, 0.0), 0.3)
+    layer = {k: v[600:] for k, v in result.items()}
+    assert 1500 < len(layer["means"]) < 3 * solid[0].sum()  # what several photos see is covered once
+    assert ((layer["means"].norm(dim=1) - 0.15).abs() < 0.03).float().mean() > 0.95
+    outward = 1 - 2 * (layer["quats"][:, 1] ** 2 + layer["quats"][:, 2] ** 2)  # the z part of the third axis
+    assert (outward - torch.nn.functional.normalize(layer["means"], dim=1)[:, 2]).abs().mean() < 0.2
+    with torch.no_grad():
+        errors = [[(splats.render(s, v, K, size, torch.ones(3))[0] - c - 1 + a).abs().mean()
+                   for v, c, a in zip(viewmats, photos["color"], solid)] for s in (fog, result)]
+    assert sum(errors[1]) < 0.7 * sum(errors[0])
+    untouched = refine_splat.lay_surface(fog, photos, 1, (5.0, 0.0, 0.0), 0.3)  # the head is somewhere else
+    assert all(torch.equal(untouched[k], fog[k]) for k in fog)
+
+
 def test_changes_can_be_limited_to_a_sphere():
     before = small_splat()
     after = {**before, "sh0": before["sh0"] + 1}

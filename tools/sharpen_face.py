@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from refine_splat import keep_changes_near, load_pair, load_photos, looked_at, perceptual_loss, refine
+from refine_splat import keep_changes_near, lay_surface, load_pair, load_photos, looked_at, perceptual_loss, refine
 from splats import load_ply, save_ply
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +96,8 @@ def options(argv=None):
     group.add_argument("--steps", type=int, default=4000)
     group.add_argument("--shape-rate", type=float,
                        help="how fast shapes change compared with colours (default: 0.1 up to 3 views, 1 for more)")
+    group.add_argument("--finer", type=float, metavar="PIXELS", help="first lay small Gaussians over the head, one for "
+                       "every so many pixels of the photos; brings out pores and stubble, but makes the splat larger")
     group.add_argument("--perceptual-weight", type=float, default=0.1)
     group.add_argument("--seed", type=int, default=0, help="another number repeats everything with other chances, also the AI views")
     group.add_argument("--resolution", type=int, default=1024, help="picture size for the match from afar")
@@ -259,7 +261,11 @@ def main(argv=None):
         count = len(photos["color"])
         rate = args.shape_rate if args.shape_rate is not None else 0.1 if count <= 3 else 1.0
         print(f"Refitting to {count} views, shape rate {rate:g}")
-        result = refine(splat, pairs, args.steps, 1.0, perceptual, args.perceptual_weight, photos=photos,
+        start = splat
+        if args.finer:
+            start = lay_surface(splat, photos, args.finer, center, radius)
+            print(f"Laid {len(start['means']) - len(splat['means']):,} small Gaussians over the {len(splat['means']):,}")
+        result = refine(start, pairs, args.steps, 1.0, perceptual, args.perceptual_weight, photos=photos,
                         correct_cameras=args.correct_cameras, shape_rate=rate, seed=args.seed)
         return keep_changes_near(splat, result, center, radius)
 

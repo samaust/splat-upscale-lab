@@ -29,7 +29,7 @@ From four pictures and AI clips: [one orbit and four clips over and under](exper
 
 ## Next steps
 
-1. **Real texture on skin and cloth.** On [four real people](experiments/results/real_scans.md) no method brings back pores or the weave of cloth. The refit to three photos smears them into short strokes, and SeedVR2 smooths them away.
+1. **Real texture on skin and cloth.** On [four real people](experiments/results/real_scans.md) no method brings back pores or the weave of cloth. The refit starts with Gaussians too coarse to show them. A layer of small ones [brings the pores back](experiments/results/fine_texture.md), but a few pixels out of place between the photos, so the layer has to start closer to the skin. Cloth stays smooth, because SeedVR2 smooths its weave away. That needs sharp photos of the clothes as well.
 2. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best in the scoreboard.
 3. **Arms that move.** Sleeves and hands stay blurred in a [fit to a video](experiments/results/sharper_face.md), because only the body and the head can move. More sharpness for the whole person needs arms that can move too.
 4. **A splat made by AI as the start** of the scoreboard. So far it is one fitted to small photos.
@@ -126,6 +126,12 @@ No AI. One from the front, and one from about 45 degrees to each side.
 python tools/sharpen_face.py finer.ply three_photos.ply --photos front.jpg left.jpg right.jpg --original person.ply
 ```
 
+With `--finer 3`, a layer of small Gaussians is first laid on the head, one for every 3 by 3 pixels of the photos. It [brings back pores, stubble and knitting](experiments/results/fine_texture.md), which the splat's own Gaussians are too coarse for. The detail can be a few pixels out of place between the photos, and the file gets about three times as large:
+
+```bash
+python tools/sharpen_face.py finer.ply pores.ply --photos front.jpg left.jpg right.jpg --original person.ply --finer 3 --steps 2400
+```
+
 ### 3 real photos + EDGAR
 
 If the photos leave tears or double edges, which happens when the splat's shape is not quite right. EDGAR repairs them. If they do not, it only makes the face softer. Only for non-commercial use.
@@ -203,6 +209,12 @@ The same six splats for [four scans of real people](data/scans), with true pictu
 
 ```bash
 experiments/real_scans.sh
+```
+
+To see what smaller Gaussians bring for pores and cloth, compare two methods with and without them ([results](experiments/results/fine_texture.md)):
+
+```bash
+ONLY="low anchorsplat seedvr2 photos3_body seedvr2_finer photos3_body_finer" experiments/real_scans.sh
 ```
 
 The table is written to `outputs/scoreboard/scoreboard.md` (for the scans to `outputs/real_scans-2048/scoreboard.md`), and `tools/scoreboard.py` makes it again from the scores.
