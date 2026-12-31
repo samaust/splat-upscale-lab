@@ -87,13 +87,23 @@ def test_three_real_photos(scene):
     assert not calls  # no AI involved
 
 
-def test_the_head_can_be_cut_finer(scene):
+def test_small_gaussians_on_the_head(scene, monkeypatch):
     folder, run, error, calls = scene
     before = splats.load_ply(folder / "in.ply")
     center, radius = (0.0, 0.0, 0.3), 0.5  # around the four upper dots
-    where = ("--use", "0", "1", "2", "--center", *map(str, center), "--radius", str(radius))
-    plain, result = run(*where, "--steps", "10"), run(*where, "--finer", "8", "--steps", "10")
-    assert len(result["means"]) >= len(plain["means"]) + 20
+    asked = []
+
+    def lay_surface(splat, photos, *settings):  # the dots of this scene are too small for a surface
+        asked.append((len(photos["color"]), *settings))
+        layer = {k: v[-1:].repeat(30, *[1] * (v.dim() - 1)) for k, v in splat.items()}
+        return {k: torch.cat([splat[k], layer[k]]) for k in splat}
+
+    monkeypatch.setattr(sharpen_face, "lay_surface", lay_surface)
+    where = ("--use", "0", "1", "2", "--center", *map(str, center), "--radius", str(radius), "--steps", "10")
+    assert len(run(*where)["means"]) == 8 and not asked
+    result = run(*where, "--finer", "4")
+    assert asked[0][:2] == (3, 4.0) and asked[0][2] == pytest.approx(center) and asked[0][3] == radius
+    assert len(result["means"]) == 8 + 30
     outside = (result["means"] - torch.tensor(center)).norm(dim=1) > radius
     assert torch.equal(result["means"][outside], before["means"][before["means"][:, 2] < 0])  # the body stays as it is
 

@@ -268,7 +268,7 @@ def lay_surface(splat, photos, spacing, center, radius):
         depth = splat["means"] @ viewmat[2, :3] + viewmat[2, 3]
         image, alpha, _ = rasterize(splat["means"], quats, splat["scales"].exp(), alpha_of, depth[:, None].repeat(1, 3),
                                     viewmat, K, size, size, torch.zeros(3, device=DEVICE))
-        solid = (alpha[..., 0] > 0.95) & (photos["alpha"][i][..., 0] > 0.99)
+        solid = (alpha[..., 0] > 0.95) & (photos["alpha"][i][..., 0] > 0.95)
         small = [pool(m[None, None], step)[0, 0] for m in (image[..., 0] / alpha[..., 0].clamp(min=1e-3), solid.float())]
         color = pool((photos["color"][i] + 1 - photos["alpha"][i]).permute(2, 0, 1)[None], step)[0].permute(1, 2, 0)
         n = len(small[0])

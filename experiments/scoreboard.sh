@@ -22,7 +22,8 @@
 #                      `splat`, `photo` and `originals` can run side by side; `qwen` needs 41 GB of GPU memory for itself
 #   ONLY="..."         make only these splats, such as "low anchorsplat photos3"; what they are made from must be there too
 #   SIZE=1024          pixels of the true pictures and of everything that is upscaled. The start has a quarter of that
-#   FINER=4            how many pixels a Gaussian may be wide in the "finer" splats
+#   FINER=4            how many pixels a Gaussian of the body may be wide in the "finer" splats
+#   FINER_HEAD=3       how many pixels of the photos each small Gaussian on the head stands for
 #   RESULTS=FOLDER     instead of outputs/scoreboard
 #   RENDER_THREADS=N   limits Blender's CPU threads
 # Characters named HSR... are scans of real people, see data/scans and experiments/real_scans.sh.
@@ -33,7 +34,7 @@ characters=("$@")
 [ $# -gt 0 ] || characters=(Male_Adult_13 Female_Adult_01 Male_Adult_12 Female_Adult_15)
 parts=" ${PARTS:-prepare start splat photo combined qwen originals score} "
 results="$(realpath -m "${RESULTS:-$root/outputs/scoreboard}")"
-finer="${FINER:-4}"
+finer="${FINER:-4}"; finer_head="${FINER_HEAD:-3}"
 size="${SIZE:-1024}"; small=$((size / 4)); suffix=""; [ "$size" = 1024 ] || suffix="-$size"
 export PATH="$root/work/tools-venv/bin:$PATH"
 cd "$root"
@@ -151,7 +152,7 @@ for seed in ${RUNS:-1 2}; do  # every character once before any of them twice, s
     fi
     if part combined; then
       sharpen photos3_body --use 0 1 2 --body "$out/seedvr2.ply"
-      sharpen photos3_body_finer --use 0 1 2 --body "$out/seedvr2_finer.ply" --finer "$finer"
+      sharpen photos3_body_finer --use 0 1 2 --body "$out/seedvr2_finer.ply" --finer "$finer_head"
       START=seedvr2 sharpen seedvr2_photos3 --use 0 1 2
     fi
     if part qwen; then

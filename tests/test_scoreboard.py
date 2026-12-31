@@ -210,7 +210,7 @@ def test_the_script_gives_valid_options(lab, monkeypatch):
         "photos3_body": (3, "real", None, None), "photos3_body_finer": (3, "real", None, None), "seedvr2_photos3": (3, "real", None, None)}
     assert starts == {**dict.fromkeys(ways, ("anchorsplat.ply", None)), "photos3_body": ("anchorsplat.ply", "seedvr2.ply"),
                       "photos3_body_finer": ("anchorsplat.ply", "seedvr2_finer.ply"), "seedvr2_photos3": ("seedvr2.ply", None)}
-    assert sorted(c[c.index("--finer") + 1] for c in commands if "--finer" in c) == ["4", "4"]
+    assert sorted(c[c.index("--finer") + 1] for c in commands if "--finer" in c) == ["3", "4"]
 
 
 def test_with_seed_changes_what_a_script_fixes(tmp_path):

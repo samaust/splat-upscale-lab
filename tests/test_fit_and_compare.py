@@ -258,6 +258,35 @@ def test_only_a_finer_splat_can_show_fine_texture(tmp_path):
     assert results[1] < 0.6 * results[0], results
 
 
+def test_lay_surface_puts_the_photos_on_the_fog():
+    """A ball of large faint dots, and three photos that show a pattern far finer than those."""
+    chance = torch.Generator().manual_seed(1)
+    away = torch.nn.functional.normalize(torch.randn(600, 3, generator=chance), dim=1)
+    fog = {"means": away * (0.15 + 0.004 * torch.randn(600, 1, generator=chance)), "scales": torch.full((600, 3), math.log(0.025)),
+           "quats": torch.tensor([[1.0, 0, 0, 0]] * 600), "opacities": torch.full((600,), -0.5), "sh0": torch.zeros(600, 1, 3),
+           "shN": torch.zeros(600, 15, 3)}
+    front, size = orbit_frames.orbit(np.zeros(3), 1.7, 1, 1, 0, 0)[0], 64
+    K = torch.tensor([[size / 2 / math.tan(math.radians(6)), 0, size / 2], [0, size / 2 / math.tan(math.radians(6)), size / 2], [0, 0, 1]])
+    viewmats = torch.stack([torch.tensor(np.linalg.inv(side_views.turned(front, a, 0, 1.7) @ np.diag([1.0, -1, -1, 1])),
+                                         dtype=torch.float32) for a in (0, 45, -45)])
+    with torch.no_grad():
+        solid = torch.stack([(splats.render(fog, v, K, size, torch.zeros(3))[1] > 0.5).float() for v in viewmats])
+    stripes = (0.5 + 0.4 * torch.sign(torch.sin(torch.arange(size) * 1.2)))[:, None, None].repeat(1, size, 3)
+    photos = {"viewmats": viewmats, "Ks": K[None].repeat(3, 1, 1), "size": size, "alpha": solid, "color": stripes * solid}
+    result = refine_splat.lay_surface(fog, photos, 1, (0.0, 0.0, 0.0), 0.3)
+    layer = {k: v[600:] for k, v in result.items()}
+    assert 1500 < len(layer["means"]) < 3 * solid[0].sum()  # what several photos see is covered once
+    assert ((layer["means"].norm(dim=1) - 0.15).abs() < 0.03).float().mean() > 0.95
+    outward = 1 - 2 * (layer["quats"][:, 1] ** 2 + layer["quats"][:, 2] ** 2)  # the z part of the third axis
+    assert (outward - torch.nn.functional.normalize(layer["means"], dim=1)[:, 2]).abs().mean() < 0.2
+    with torch.no_grad():
+        errors = [[(splats.render(s, v, K, size, torch.ones(3))[0] - c - 1 + a).abs().mean()
+                   for v, c, a in zip(viewmats, photos["color"], solid)] for s in (fog, result)]
+    assert sum(errors[1]) < 0.7 * sum(errors[0])
+    untouched = refine_splat.lay_surface(fog, photos, 1, (5.0, 0.0, 0.0), 0.3)  # the head is somewhere else
+    assert all(torch.equal(untouched[k], fog[k]) for k in fog)
+
+
 def test_changes_can_be_limited_to_a_sphere():
     before = small_splat()
     after = {**before, "sh0": before["sh0"] + 1}
