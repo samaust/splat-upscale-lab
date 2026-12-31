@@ -200,6 +200,11 @@ def test_cut_finer_looks_the_same_with_smaller_dots(capsys):
     assert (widths > 0.05).sum() == 1 + 7 and len(widths) > 7 * 4
     assert torch.equal(finer["means"][0], splat["means"][0])
     assert torch.allclose(finer["means"][-7:], splat["means"][1:] + 0.12 * directions[1:])
+    # A side that points away from the viewer gets shorter, without more pieces, and faint dots stay as they are.
+    deep = {**splat, "scales": torch.tensor([[0.02, 0.12, 0.02]] * 8).log(), "quats": torch.tensor([[1.0, 0, 0, 0]] * 8),
+            "opacities": torch.tensor([-4.0] + [4.0] * 7)}
+    shorter = refine_splat.cut_finer(deep, torch.full((8,), 0.05), torch.tensor([[0.0, 1, 0]] * 8))
+    assert len(shorter["means"]) == 8 + 7 and (shorter["scales"].exp().max(dim=1).values > 0.05).sum() == 1 + 7
     with torch.no_grad():
         images = [splats.render(s, camera, K, 32, torch.ones(3))[0] for s in (splat, finer)]
         nothing = (images[0] - 1).abs().mean()

@@ -166,41 +166,48 @@ def seen_by(splat, views):
 
 
 @torch.no_grad()
-def cut_finer(splat, limits, directions, most=4_000_000):
-    """Cuts Gaussians in two along their longest side until none is wider than its limit.
+def cut_finer(splat, limits, directions, most=3_000_000):
+    """Cuts Gaussians in two along their longest side until none is wider than its limit, as seen from `directions`.
 
     A refit can only show detail as fine as the Gaussians it starts with: 3DGS adds more where the pictures disagree a lot,
-    which pores and cloth do not. A copy of each Gaussian that is cut stays just behind the pieces, as seen from
-    `directions`: without this lining, the background shines through the gaps in new views. Stops before there are more
-    than `most`.
+    which pores and cloth do not. A copy of each Gaussian that is cut stays just behind the pieces: without this lining,
+    the background shines through the gaps in new views. Two things keep the number small: sides that point away from the
+    viewer are made shorter instead of cut, and faint Gaussians stay whole. Never adds more than `most`.
     """
     splat = {k: v.detach().clone() for k, v in splat.items()}
+    limits = torch.where(torch.sigmoid(splat["opacities"]) < 0.05, torch.inf, limits)
     width = splat["scales"].exp().max(dim=1).values
     wide = width > limits
     lining = {k: v[wide].clone() for k, v in splat.items()}
     lining["means"] += directions[wide] * width[wide, None]
+    whole = {k: v[~wide] for k, v in splat.items()}
+    cut, limits, directions = {k: v[wide] for k, v in splat.items()}, limits[wide], directions[wide]
     while True:
-        width, side = splat["scales"].exp().max(dim=1)
+        width, side = cut["scales"].exp().max(dim=1)
         wide = width > limits
         count = int(wide.sum())
-        too_many = count > 0 and len(width) + count + len(lining["means"]) > most
-        if too_many:
-            print(f"Stopped cutting at {len(width):,} Gaussians: {count:,} are still too wide")
-        if too_many or not count:
-            return {k: torch.cat([v, lining[k]]) for k, v in splat.items()}
-        w, x, y, z = torch.nn.functional.normalize(splat["quats"][wide], dim=1).unbind(1)
+        w, x, y, z = torch.nn.functional.normalize(cut["quats"], dim=1).unbind(1)
         axes = torch.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
                             2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
                             2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], dim=1).reshape(-1, 3, 3)
-        rows = torch.arange(count, device=width.device)
+        rows = torch.arange(len(width), device=width.device)
+        axis = axes[rows, :, side]
+        deep = wide & ((axis * directions).sum(1).abs() > 0.7)
+        halve = wide & ~deep
+        too_many = len(width) + int(halve.sum()) + len(lining["means"]) > most
+        if too_many:
+            print(f"Stopped cutting at {len(width):,} pieces: {count:,} are still too wide")
+        if too_many or not count:
+            return {k: torch.cat([whole[k], cut[k], lining[k]]) for k in splat}
+        cut["scales"][rows[wide], side[wide]] += math.log(0.6)
         # Two pieces of 0.6 times the width, 1.4 times the width apart and a little fainter, look about like the whole.
-        step = axes[rows, :, side[wide]] * 0.7 * width[wide, None]
-        piece = {k: v[wide].clone() for k, v in splat.items()}
-        piece["scales"][rows, side[wide]] += math.log(0.6)
-        piece["opacities"] = torch.logit(0.85 * torch.sigmoid(piece["opacities"]), eps=1e-4)
-        pieces = [{**piece, "means": piece["means"] + sign * step} for sign in (1, -1)]
-        splat = {k: torch.cat([v[~wide], *(p[k] for p in pieces)]) for k, v in splat.items()}
-        limits = torch.cat([limits[~wide], limits[wide], limits[wide]])
+        cut["opacities"][halve] = torch.logit(0.85 * torch.sigmoid(cut["opacities"][halve]), eps=1e-4)
+        step = axis[halve] * 0.7 * width[halve, None]
+        twins = {k: v[halve].clone() for k, v in cut.items()}
+        cut["means"][halve] += step
+        twins["means"] -= step
+        cut = {k: torch.cat([v, twins[k]]) for k, v in cut.items()}
+        limits, directions = (torch.cat([v, v[halve]]) for v in (limits, directions))
 
 
 def keep_changes_near(before, after, center, radius):
