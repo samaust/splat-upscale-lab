@@ -13,7 +13,7 @@ The [test on real people](real_scans.md) ended with no method bringing back pore
 
 *Texture* is new: how well detail of a few pixels matches the truth, from 0 to 1, in the views that no photo shows.
 
-**The detail is there, but a little out of place.** Texture and PSNR on the face got worse, for all four people. Both compare pixel by pixel, so a sharp pore a few pixels beside the true one counts as worse than a smooth cheek. The skin looks right, but it is not an exact copy between the photos. The likely reason is that the new layer starts slightly too high or too low, because it is laid on a fog. A short trial on two people fits that: when the shapes may change only a third as fast, so that the refit corrects less, texture falls further, from 0.19 to 0.10 and from 0.17 to 0.11.
+**The detail is there, but in this first run a little out of place.** A second run, [below](#second-run-letting-the-photos-find-the-depth), improves that. Texture and PSNR on the face got worse, for all four people. Both compare pixel by pixel, so a sharp pore a few pixels beside the true one counts as worse than a smooth cheek. The skin looks right, but it is not an exact copy between the photos. The likely reason is that the new layer starts slightly too high or too low, because it is laid on a fog. A short trial on two people fits that: when the shapes may change only a third as fast, so that the refit corrects less, texture falls further, from 0.19 to 0.10 and from 0.17 to 0.11.
 
 | Face LPIPS ↓ | HSR0015-Body-054 | HSR0040-Body-004 | HSR0042-Body-003 | HSR0102-Body-034 |
 | --- | ---: | ---: | ---: | ---: |
@@ -32,20 +32,31 @@ The Gaussians are too coarse. AnchorSplat shows the face with Gaussians about 5 
 
 For the body, `--finer` in `tools/refine_splat.py` cuts the Gaussians, joins the pieces in the same place, and shortens instead of cutting the sides that point away from the camera. That makes 0.5 to 0.6 million instead of 3.4 million, with practically the same scores for the one person where both were made.
 
-## Since this run: letting the photos find the depth
+## Second run: letting the photos find the depth
 
-`--finer` in `tools/sharpen_face.py` now moves the layer before the refit starts. For every place on the skin it tries depths in front of and behind the fog, and takes the one where the three photos show the same pores. Places that only one photo sees go along with their surroundings. **This has not been run on a GPU yet, so the tables above are without it.**
+`--finer` in `tools/sharpen_face.py` now moves the layer before the refit starts. For every place on the skin it tries depths in front of and behind the fog, and takes the one where the three photos show the same pores. Places that only one photo sees go along with their surroundings.
 
-It was checked on HSR0042-Body-003, where the scan tells the true skin. In place of AnchorSplat's fog, the start was the true surface, blurred, with waves of error added. The layer was then drawn from three angles that no photo shows, without a refit:
+A second run compared the heads with and without this, on the same four people. Bodies are AnchorSplat's here, so only the face is scored:
 
-| Error added | Typical distance from the true skin, mm | Texture ↑ | PSNR ↑ |
-| --- | ---: | ---: | ---: |
-| 3 mm, layer as before | 1.48 | 0.24 | 29.2 |
-| 3 mm, matched | **0.77** | **0.45** | **30.9** |
-| 1.5 mm, layer as before | 0.96 | 0.36 | 30.3 |
-| 1.5 mm, matched | **0.49** | **0.50** | **31.3** |
+| Method | Likeness ↑ | Face LPIPS ↓ | Face texture ↑ | Face SSIM ↑ | Face PSNR ↑ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3 photos | 0.981 | 0.298 | 0.312 | **0.854** | **26.35** |
+| the same, finer, first run's way | 0.983 | 0.249 | 0.222 | 0.827 | 25.47 |
+| the same, finer, depth from the photos | **0.989** | **0.241** | **0.342** | 0.846 | 24.85 |
 
-Another pattern of 3 mm waves gave the same picture. What stays wrong is mostly hair, ears, the sides of the nose, the rim of the hat, and the cheeks near the ears, which only one photo sees. How large AnchorSplat's own errors are is not known, so only a real run can tell how much of this is left after the refit.
+| Face texture ↑ | HSR0015-Body-054 | HSR0040-Body-004 | HSR0042-Body-003 | HSR0102-Body-034 |
+| --- | ---: | ---: | ---: | ---: |
+| 3 photos | 0.252 | 0.289 | 0.248 | 0.460 |
+| the same, finer, first run's way | 0.172 | 0.160 | 0.232 | 0.323 |
+| the same, finer, depth from the photos | 0.247 | 0.325 | 0.327 | 0.469 |
+
+**The pores are now closer to their true place.** Texture, SSIM, LPIPS and likeness are better than with the first run's way for all four people. The outline of the cheek and the bridge of the nose have the right shape again, which the first way ate away.
+
+**PSNR fell for three of the four people**, by 0.5 to 1.1 dB. The likely reason is the edges: the outline is still a little crumbly, and HSR0015-Body-054 has a patch of skin colour where thin strands of hair hang in front of the far cheek, and a dark spot beside the nose. Hair in front of skin has no single depth to find.
+
+The run took 1.5 hours on an A40 and about $0.90. The matching itself adds only seconds to a refit of 7 to 8 minutes, with two at a time on the card.
+
+Before that, the idea was checked on HSR0042-Body-003, where the scan tells the true skin. In place of AnchorSplat's fog, the start was the true surface, blurred, with waves of 3 mm added. The typical distance from the true skin fell from 1.48 to 0.77 mm. What stays wrong is mostly hair, ears, the sides of the nose, the rim of the hat, and the cheeks near the ears, which only one photo sees.
 
 ## Limits
 
