@@ -29,7 +29,7 @@ From four pictures and AI clips: [one orbit and four clips over and under](exper
 
 ## Next steps
 
-1. **Real texture on skin and cloth.** On [four real people](experiments/results/real_scans.md) no method brings back pores or the weave of cloth. The refit starts with Gaussians too coarse to show them. Cutting these first [brings most of the pores back on a small piece of skin](experiments/results/fine_texture.md); a whole head and body are still to be tested. SeedVR2 smooths fine texture away, which this cannot undo.
+1. **Real texture on skin and cloth.** On [four real people](experiments/results/real_scans.md) no method brings back pores or the weave of cloth. The refit starts with Gaussians too coarse to show them. A layer of small ones [brings the pores back](experiments/results/fine_texture.md), but a few pixels out of place between the photos, so the layer has to start closer to the skin. Cloth stays smooth, because SeedVR2 smooths its weave away. That needs sharp photos of the clothes as well.
 2. **One command** that takes a splat, and a photo or video if there is one, and picks the method that did best in the scoreboard.
 3. **Arms that move.** Sleeves and hands stay blurred in a [fit to a video](experiments/results/sharper_face.md), because only the body and the head can move. More sharpness for the whole person needs arms that can move too.
 4. **A splat made by AI as the start** of the scoreboard. So far it is one fitted to small photos.
@@ -126,10 +126,10 @@ No AI. One from the front, and one from about 45 degrees to each side.
 python tools/sharpen_face.py finer.ply three_photos.ply --photos front.jpg left.jpg right.jpg --original person.ply
 ```
 
-With `--finer 4`, the head's Gaussians are first cut into pieces no wider than 4 pixels of the photos. Without it they are too coarse for pores, however sharp the photos are. It worked [on a small example](experiments/results/fine_texture.md) and is not yet tested on a whole head:
+With `--finer 3`, a layer of small Gaussians is first laid on the head, one for every 3 by 3 pixels of the photos. It [brings back pores, stubble and knitting](experiments/results/fine_texture.md), which the splat's own Gaussians are too coarse for. The detail can be a few pixels out of place between the photos, and the file gets about three times as large:
 
 ```bash
-python tools/sharpen_face.py finer.ply pores.ply --photos front.jpg left.jpg right.jpg --original person.ply --finer 4
+python tools/sharpen_face.py finer.ply pores.ply --photos front.jpg left.jpg right.jpg --original person.ply --finer 3 --steps 2400
 ```
 
 ### 3 real photos + EDGAR
@@ -211,7 +211,7 @@ The same six splats for [four scans of real people](data/scans), with true pictu
 experiments/real_scans.sh
 ```
 
-To see what smaller Gaussians bring for pores and cloth, compare the two best methods with and without them:
+To see what smaller Gaussians bring for pores and cloth, compare two methods with and without them ([results](experiments/results/fine_texture.md)):
 
 ```bash
 ONLY="low anchorsplat seedvr2 photos3_body seedvr2_finer photos3_body_finer" experiments/real_scans.sh
