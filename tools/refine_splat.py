@@ -244,6 +244,86 @@ def cut_finer(splat, limits, directions, most=3_000_000, depth=0.0):
         limits, directions = limits[kept], directions[kept]
 
 
+def facing(normals):
+    """Quaternions that turn the third axis of a Gaussian towards `normals`."""
+    w = 1 + normals[:, 2]
+    turned = torch.stack([w, -normals[:, 1], normals[:, 0], torch.zeros_like(w)], dim=1)
+    turned[w < 1e-4] = torch.tensor([0.0, 1, 0, 0], device=normals.device)  # straight down
+    return torch.nn.functional.normalize(turned, dim=1)
+
+
+@torch.no_grad()
+def lay_surface(splat, photos, spacing, center, radius):
+    """Covers the head with a layer of small flat Gaussians, one for every `spacing` pixels of the photo that sees it best.
+
+    AnchorSplat and 3DGS show skin as a fog of large faint Gaussians. Cutting those makes millions of small ones at every
+    depth, which show pores but also crumble. The new layer lies where the photos see the fog, and has their colours. The
+    fog stays behind it as a lining, and as it is where there is no clear surface, such as at the ends of hair.
+    """
+    center, step, size = torch.tensor(center, device=DEVICE), max(round(spacing), 1), photos["size"]
+    quats, alpha_of = torch.nn.functional.normalize(splat["quats"], dim=1), torch.sigmoid(splat["opacities"])
+    pool = torch.nn.functional.avg_pool2d
+    maps = []
+    for i, (viewmat, K) in enumerate(zip(photos["viewmats"], photos["Ks"])):
+        depth = splat["means"] @ viewmat[2, :3] + viewmat[2, 3]
+        image, alpha, _ = rasterize(splat["means"], quats, splat["scales"].exp(), alpha_of, depth[:, None].repeat(1, 3),
+                                    viewmat, K, size, size, torch.zeros(3, device=DEVICE))
+        solid = (alpha[..., 0] > 0.95) & (photos["alpha"][i][..., 0] > 0.99)
+        small = [pool(m[None, None], step)[0, 0] for m in (image[..., 0] / alpha[..., 0].clamp(min=1e-3), solid.float())]
+        color = pool((photos["color"][i] + 1 - photos["alpha"][i]).permute(2, 0, 1)[None], step)[0].permute(1, 2, 0)
+        n = len(small[0])
+        # A smooth depth, for a calm surface; only of what is solid.
+        weight = (small[1] > 0.999).float()
+        blur = [pool(m[None, None], 9, stride=1, padding=4)[0, 0] for m in (small[0] * weight, weight)]
+        z = blur[0] / blur[1].clamp(min=1e-6)
+        at = (torch.arange(n, device=DEVICE) + 0.5) * step
+        x, y = (at[None, :] - K[0, 2]) / K[0, 0] * z, (at[:, None] - K[1, 2]) / K[1, 1] * z
+        points = (torch.stack([x, y, z], dim=-1) - viewmat[:3, 3]) @ viewmat[:3, :3]
+        across, along = torch.zeros_like(points), torch.zeros_like(points)
+        across[:, 1:-1], along[1:-1] = points[:, 2:] - points[:, :-2], points[2:] - points[:-2]
+        normals = torch.nn.functional.normalize(torch.linalg.cross(along, across), dim=-1)
+        eye = -viewmat[:3, :3].T @ viewmat[:3, 3]
+        front = (normals * torch.nn.functional.normalize(eye - points, dim=-1)).sum(-1)
+        good = (blur[1] > 0.999) & (front > 0.3) & ((points - center).norm(dim=-1) < radius)
+        good[[0, -1]] = good[:, [0, -1]] = False
+        maps.append({"points": points, "normals": normals, "front": front, "good": good, "z": z, "color": color, "eye": eye,
+                     "viewmat": viewmat, "K": K})
+
+    def look(there, points):
+        """The place of points in another photo's map, and how far behind the surface there they are."""
+        seen = points @ there["viewmat"][:3, :3].T + there["viewmat"][:3, 3]
+        n = len(there["z"])
+        column, line = ((seen[:, k] / seen[:, 2] * there["K"][k, k] + there["K"][k, 2]) / step for k in (0, 1))
+        inside = (column >= 0) & (column < n) & (line >= 0) & (line < n) & (seen[:, 2] > 0)
+        column, line = (v.clamp(0, n - 1).long() for v in (column, line))
+        return inside & there["good"][line, column], seen[:, 2] - there["z"][line, column]
+
+    layers = []
+    for i, here in enumerate(maps):
+        points, normals, front = (here[k][here["good"]] for k in ("points", "normals", "front"))
+        keep = torch.ones(len(points), dtype=torch.bool, device=DEVICE)
+        for j, there in enumerate(maps):
+            if j != i:
+                covered, behind = look(there, points)
+                its_front = (normals * torch.nn.functional.normalize(there["eye"] - points, dim=1)).sum(1)
+                keep &= ~(covered & (behind.abs() < 0.01) & (its_front > front + (0.03 if j > i else -0.03)))
+        points, normals = points[keep], normals[keep]
+        width = (0.6 * step * here["z"][here["good"]][keep] / here["K"][0, 0]).log()
+        layers.append({"means": points, "scales": torch.stack([width, width, width - 1], dim=1), "quats": facing(normals),
+                       "opacities": torch.full_like(width, 2.2), "sh0": (here["color"][here["good"]][keep][:, None] - 0.5) / 0.28209479,
+                       "shN": torch.zeros(len(points), *splat["shN"].shape[1:], device=DEVICE)})
+    # The fog that these photos see just in front of the layer or in it goes behind it.
+    splat, thick = {k: v.clone() for k, v in splat.items()}, splat["scales"].exp().max(dim=1).values
+    move = torch.zeros_like(splat["means"])
+    for there in maps:
+        covered, behind = look(there, splat["means"])
+        push = torch.where(covered & (behind.abs() < 0.03), (1.5 * thick - behind).clamp(min=0), 0.0)
+        ahead = torch.nn.functional.normalize(splat["means"] - there["eye"], dim=1)
+        move = torch.where((push > move.norm(dim=1))[:, None], push[:, None] * ahead, move)
+    splat["means"] += move
+    return {k: torch.cat([splat[k], *(layer[k] for layer in layers)]) for k in splat}
+
+
 def keep_changes_near(before, after, center, radius):
     """The refitted splat inside a sphere and the original one outside it."""
     center = torch.tensor(center, device=DEVICE)
